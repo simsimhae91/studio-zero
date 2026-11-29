@@ -1,10 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { allContracts, checkFiles, correctedSince } from '../../packages/eyes/src/contract.ts';
 import { mobbinOptions } from './mobbin.mjs';
 
 const plugin = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -99,6 +100,26 @@ function contractOf(cwd, id) {
   }
 }
 
+// Claims that stand proven on a verdict older than a correction of their own check: nobody who verifies has run
+// the check as it is now. Read by the rule `sz-eyes contract close` refuses a contract by (`unshownSinceCorrected`
+// in cli.ts): the contract as the ledger parses it, the corrections of every contract of the project (one is
+// recorded on the contract that froze the check), and the files a claim's words name that are there or that its
+// contract froze. Unlike the close it leaves out what is the owner's to judge: no verifier owes that. Empty where
+// the contract cannot be read.
+function correctedSinceVerdict(cwd, id) {
+  const contracts = allContracts(cwd).map((entry) => entry.contract);
+  const contract = contracts.find((one) => one.id === id);
+  if (!contract) return [];
+  const amendments = contracts.flatMap((one) => one.amendments);
+  const there = (word) => !isAbsolute(word) && !word.split('/').includes('..') && (contract.frozen.includes(word) || existsSync(join(cwd, word)));
+  return contract.claims
+    .filter((claim) => claim.status === 'proven' && claim.shownBy.kind !== 'owner')
+    .flatMap((claim) => {
+      const corrected = correctedSince(amendments, claim, checkFiles(claim, there));
+      return corrected.length === 0 ? [] : [{ claim, files: [...new Set(corrected.map((amend) => amend.file))] }];
+    });
+}
+
 // A verifier owes only its share. Open claims are a fixer's and an arbiter's normal state.
 function owesNow(cwd, role, contract, assigned) {
   if (!contract || !['build', 'start', 'verifier', 'sweep'].includes(role)) return '';
@@ -112,16 +133,23 @@ function owesNow(cwd, role, contract, assigned) {
   if (role === 'build' || role === 'start')
     return current.built ? '' : `the contract ${contract} still needs \`sz-eyes contract built ${contract} --launch "<how it starts>"\``;
   if (role === 'sweep' && !current.frozenAt) return `freeze the design contract and record the screens' verdict`;
-  return current.claims
-    .filter((claim) => claim.status === 'unproven' && claim.shownBy.kind !== 'owner' && (!assigned || assigned.includes(claim.id)))
-    .map((claim) => `${claim.id}: no verdict yet (${claim.shownBy.kind}: ${claim.shownBy.ref}): ${claim.says}`)
-    .join('\n');
+  return [
+    ...current.claims
+      .filter((claim) => claim.status === 'unproven' && claim.shownBy.kind !== 'owner' && (!assigned || assigned.includes(claim.id)))
+      .map((claim) => `${claim.id}: no verdict yet (${claim.shownBy.kind}: ${claim.shownBy.ref}): ${claim.says}`),
+    // A verdict older than the correction of its own check is not a look at the check that stands now: the claim
+    // is handed back like one with no verdict, while the verifier is still there to run it.
+    ...correctedSinceVerdict(cwd, contract)
+      .filter(({ claim }) => !assigned || assigned.includes(claim.id))
+      .map(({ claim, files }) => `${claim.id}: its check was corrected after its verdict (${files.join(', ')}) and no look has recorded it since: run it by the check as it is now and record it (${claim.shownBy.kind}: ${claim.shownBy.ref}): ${claim.says}`),
+  ].join('\n');
 }
 
 // A fresh verifier may return just what it did on its latest attempt. The ledger settles
 // the claims across all attempts, including when the model reports a verdict it never recorded.
-function withEarlierVerdicts(earlier, latest, current, assigned) {
+function withEarlierVerdicts(earlier, latest, current, assigned, cwd) {
   if (!current) throw new Error("the verifier's contract disappeared after hand-back");
+  const corrected = new Set(correctedSinceVerdict(cwd, current.id).map(({ claim }) => claim.id));
   const revisited = new Set([...(latest.held || []), ...(latest.broken || []).map((b) => b.key)]);
   const result = {
     ...earlier,
@@ -133,7 +161,14 @@ function withEarlierVerdicts(earlier, latest, current, assigned) {
   };
   for (const { id, status, note, shownBy } of current.claims) {
     if (assigned && !assigned.includes(id)) continue;
-    if (status === 'proven') result.proven.push(id);
+    // The ledger's `proven` is older than a correction of this claim's own check, and no look has recorded the
+    // claim since: nobody has run the check as it stands, and the close refuses a contract that counts it. So it
+    // is returned with no verdict at all, as a claim this look did not reach. The workflow keeps its demand for
+    // a look at that check alone (`correctedChecks` in build.js: any of the three verdicts would end it, a reason
+    // made up here included), and stops before the close if nobody gives one. (2026-11-29, a mock run: a
+    // verifier handed back for another claim got this one back as proven from the ledger, and the run went
+    // `rule:m1 -> verify:m1:again -> close:m1` to a close that refused, with no look at the corrected check.)
+    if (status === 'proven' && !corrected.has(id)) result.proven.push(id);
     if (status === 'refuted') {
       const fact = note || latest.refuted.find((r) => r.id === id)?.fact || earlier.refuted.find((r) => r.id === id)?.fact;
       // What the verifier said of a cause it shares with another claim is not in the contract: it is kept from what it returned.
@@ -252,7 +287,7 @@ export function codexWorker({ root, model, z, log, active, holdProject, interrup
         if (reviewOrFacts && !answer.trim()) return null;
         const latest = JSON.parse(answer, (_key, v) => (v === null ? undefined : v));
         z.fromJSONSchema(schema).parse(latest);
-        result = role === 'verifier' && result?.proven && latest.proven ? withEarlierVerdicts(result, latest, contractOf(cwd, contract), options.claims) : latest;
+        result = role === 'verifier' && result?.proven && latest.proven ? withEarlierVerdicts(result, latest, contractOf(cwd, contract), options.claims, cwd) : latest;
         stopped = result.blocked?.trim() || result.sandbox?.trim() || result.notReal?.some((entry) => entry.what.trim());
         if (stopped || interrupted() || cleanup) break;
         let owed = owesNow(cwd, role, contract, options.claims);

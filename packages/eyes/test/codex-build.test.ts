@@ -497,3 +497,74 @@ test('local Mac VM opens Electron for start and runs a verifier flow with read-o
     t.diagnostic(role + ' ' + join(project, path));
   }
 });
+
+// 2026-11-29, shown on a mock run and not met in a real one: `rule:m1 -> verify:m1:again -> close:m1`. A verifier
+// handed back for another claim got a claim back as proven from the ledger though its check had been corrected
+// since that verdict, the workflow took that for a look and dropped its demand for one, and the close refused.
+test('a verdict older than the correction of its own check is not given again from the ledger, and the claim is handed back', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sz-corrected-ledger-'));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  /** A project whose claims were proven at 10:00, and where the check of `one` was corrected at `amendedAt`. `two` has none of that. */
+  const seeded = (name: string, amendedAt: string): string => {
+    const project = join(dir, name);
+    mkdirSync(join(project, 'flows'), { recursive: true });
+    mkdirSync(join(project, '.sz/contracts'), { recursive: true });
+    writeFileSync(join(project, 'flows/one.sh'), 'true\n');
+    writeFileSync(join(project, '.sz/contracts/triple.json'), JSON.stringify({
+      id: 'triple', request: 'Triple four', lane: 'M',
+      claims: ['one', 'two'].map((id) => ({ id, says: `${id} is true`, shownBy: { kind: 'flow', ref: `flows/${id}.sh (the whole walk)` }, status: 'proven', at: '2026-11-27T10:00:00.000Z', commit: 'aaaaaaa' })),
+      frozen: ['flows/one.sh'], frozenAt: '2026-11-27T09:00:00.000Z', createdAt: '2026-11-27T08:00:00.000Z',
+      amendments: [{ file: 'flows/one.sh', why: 'the label it presses was renamed', at: amendedAt }],
+    }));
+    return project;
+  };
+  // The verifier answers that both are proven and records nothing: the report the ledger used to turn into a verdict.
+  // Every prompt it is given is kept, so that what it was handed back can be read.
+  writeFileSync(join(bin, 'codex'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] !== 'exec') process.exit(2);
+const kept = process.env.SZ_PROMPTS;
+fs.mkdirSync(kept, { recursive: true });
+fs.writeFileSync(kept + '/prompt-' + fs.readdirSync(kept).length + '.txt', fs.readFileSync(0, 'utf8'));
+fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify({ proven: ['one', 'two'], refuted: [], unchecked: [] }));
+`, { mode: 0o755 });
+  const before = { PATH: process.env.PATH, PROMPTS: process.env.SZ_PROMPTS };
+  process.env.PATH = bin + ':' + process.env.PATH;
+  try {
+    const { codexWorker } = await import(new URL('../../../plugin/codex/run.mjs', import.meta.url).href);
+    const verdict = { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, why: { type: 'string' }, fact: { type: 'string' } }, required: ['id'] } };
+    /** One verifier over `project`, its prompts kept in a folder beside it. */
+    const look = async (project: string): Promise<{ result: { proven: string[]; refuted: unknown[]; unchecked: unknown[] }; prompts: string[] }> => {
+      process.env.SZ_PROMPTS = project + '-prompts';
+      const worker = codexWorker({ root: realpathSync(project), model: 'scripted', z: createRequire(import.meta.url)('zod'), log: () => {}, active: new Set(), holdProject: () => null, interrupted: () => false });
+      const result = await worker(null, 'triple', 'Show the claims.', {
+        label: 'verify:triple:again', agentType: 'sz:verifier', contractId: 'triple',
+        schema: { type: 'object', properties: { proven: { type: 'array', items: { type: 'string' } }, refuted: verdict, unchecked: verdict }, required: ['proven', 'refuted', 'unchecked'] },
+      });
+      return { result, prompts: readdirSync(process.env.SZ_PROMPTS).sort().map((name) => readFileSync(join(process.env.SZ_PROMPTS!, name), 'utf8')) };
+    };
+
+    // Corrected after the verdict: nobody has run the check as it stands. The claim is handed back once, named with
+    // the file, and since nothing was recorded it comes back with no verdict at all, so that the workflow still
+    // asks for a look at it. The claim beside it keeps the verdict the ledger has.
+    const late = await look(seeded('late', '2026-11-27T11:00:00.000Z'));
+    assert.equal(late.prompts.length, 2, 'handed back once, and not again for the same thing');
+    assert.doesNotMatch(late.prompts[0]!, /Still owed/);
+    assert.match(late.prompts[1]!, /Still owed on contract `triple`:\none: its check was corrected after its verdict \(flows\/one\.sh\) and no look has recorded it since: run it by the check as it is now and record it/);
+    assert.doesNotMatch(late.prompts[1]!, /\ntwo: /);
+    assert.deepEqual(late.result.proven, ['two']);
+    assert.deepEqual([late.result.refuted, late.result.unchecked], [[], []], 'no verdict is made up for it either');
+
+    // Corrected before the verdict: that verdict is of the check that stands, and nothing is owed.
+    const early = await look(seeded('early', '2026-11-27T09:30:00.000Z'));
+    assert.equal(early.prompts.length, 1);
+    assert.deepEqual(early.result.proven, ['one', 'two']);
+  } finally {
+    process.env.PATH = before.PATH;
+    if (before.PROMPTS === undefined) delete process.env.SZ_PROMPTS;
+    else process.env.SZ_PROMPTS = before.PROMPTS;
+  }
+});
