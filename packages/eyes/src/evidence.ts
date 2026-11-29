@@ -59,6 +59,17 @@ export function evidencePage(contract: Contract, folder: string, extra: { summar
   const release = contract.release;
   const took = timeline(contract);
   const short = (sha: string): string => sha.slice(0, 7);
+  // When a verdict was given, as the owner reads a time where they are: 2026-11-28 00:55.
+  const when = (iso: string): string => new Date(iso).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' });
+  // Every card said 증명됨 alike, whenever it was shown: a verdict a later fix did not reach, kept from the look
+  // before it, read the same as one given on the product as it closed. The time and the commit tell them apart
+  // (the contract as text has had the commit since 2026-11-26). Not on a claim nobody has looked at yet, nor on
+  // one that is the owner's to judge: neither has a verdict of a look. A verdict from before these were kept
+  // says that it has none.
+  const given = (claim: Claim): string =>
+    claim.shownBy.kind === 'owner' || claim.status === 'unproven'
+      ? ''
+      : `<p class="how">${claim.at ? `판정 ${esc(when(claim.at))}` : '판정 시각 기록 없음'} · ${claim.commit ? `커밋 <code>${esc(short(claim.commit))}</code>` : '커밋 기록 없음'}</p>`;
   const verdict = release?.takenBack ? '되돌렸습니다' : count('refuted') > 0 ? '반증된 것이 있습니다' : kept && kept.broken.length > 0 ? '전부터 지키던 것이 깨졌습니다' : count('unproven') > 0 ? '아직 보이지 않은 것이 있습니다' : count('disputed') > 0 ? '약속의 문구가 사실과 달라 주인이 정할 것이 있습니다' : count('unchecked') > 0 ? '보인 것은 전부 참이고, 확인하지 못한 것이 있습니다' : '전부 증명됐습니다';
   // What needs the owner first: what was shown false, then what nobody showed, then what could not be checked.
   const order: Record<Claim['status'], number> = { refuted: 0, disputed: 1, unproven: 2, unchecked: 3, proven: 4 };
@@ -68,6 +79,7 @@ export function evidencePage(contract: Contract, folder: string, extra: { summar
       (claim) => `<section class="claim ${claim.status}">
   <header><span class="mark">${LABEL[claim.status]}</span><h2>${esc(claim.says)}</h2></header>
   <p class="how">${esc(claim.shownBy.kind)} · <code>${esc(claim.shownBy.ref)}</code></p>
+  ${given(claim)}
   ${claim.note ? `<p class="note">${esc(claim.note)}</p>` : ''}
   ${claim.evidence.length > 0 ? `<div class="shots">${claim.evidence.map(picture).join('')}</div>` : ''}
 </section>`,

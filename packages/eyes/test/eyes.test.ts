@@ -76,9 +76,20 @@ test('the evidence page says what was shown, shows the picture inside itself, an
     // The smallest PNG there is.
     writeFileSync(join(folder, 'ios', 'home.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
     const c = contract();
-    c.claims[0] = { ...c.claims[0]!, status: 'proven', evidence: ['ios/home.png', 'ios/missing.png'], note: 'tour-tabs.yaml 44단계 통과 <1분 47초>' };
+    const at = '2026-11-27T15:55:00.000Z';
+    c.claims[0] = { ...c.claims[0]!, status: 'proven', evidence: ['ios/home.png', 'ios/missing.png'], note: 'tour-tabs.yaml 44단계 통과 <1분 47초>', at, commit: 'c8bac82ff11' };
     c.claims[1]!.status = 'unchecked';
     const page = evidencePage(c, folder, { took: '1분 47초' });
+    // Each card says when its verdict was given and on which commit: one kept from a look before a fix reads
+    // differently from one given at the close. The time is the owner's own, to the minute.
+    const [day, time] = [new Date(at).toLocaleDateString('sv-SE'), new Date(at).toLocaleTimeString('sv-SE').slice(0, 5)];
+    assert.ok(page.includes(`<p class="how">판정 ${day} ${time} · 커밋 <code>c8bac82</code></p>`), page.match(/<p class="how">판정[^\n]*/)?.[0]);
+    // A verdict recorded before the ledger kept them says so, and does not pretend to have them.
+    assert.match(evidencePage({ ...c, claims: [{ ...c.claims[0]!, at: null, commit: null }, c.claims[1]!] }, folder), /<p class="how">판정 시각 기록 없음 · 커밋 기록 없음<\/p>/);
+    // Neither the owner's own judgement nor a claim nobody has looked at yet has a verdict of a look.
+    const card = (text: string, says: string): string => text.split('<section class="claim').find((part) => part.includes(says))!;
+    assert.doesNotMatch(card(page, '담는 순간이 기분 좋다'), /판정 |커밋/);
+    assert.doesNotMatch(card(evidencePage({ ...c, claims: [{ ...c.claims[0]!, status: 'unproven' }, c.claims[1]!] }, folder), '링크를 붙이면'), /판정 |커밋/);
     assert.match(page, /<title>증거 tour-works<\/title>/);
     assert.match(page, /보인 것은 전부 참이고, 확인하지 못한 것이 있습니다/);
     assert.match(page, /src="data:image\/png;base64,iVBOR/);
