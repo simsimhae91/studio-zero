@@ -917,11 +917,53 @@ test('the plan review is opt-in, runs once in order and stops building on a fata
   assert.deepEqual(fatal.result.notBuilt, ['title m1']);
   assert.match(fatal.result.stopped, /^nothing was built: 공시 요율을 읽을 수 없음\. The findings are in \.sz\/backlog\.md\. The plan stands at \.sz\/spec\.md/);
   assert.deepEqual(fatal.result.redteam, [{ at: 'plan', checks: [], fatal: ['공시 요율을 읽을 수 없음'], held: [] }]);
-  const silent = await run(args, { ...steps, redteam: () => null });
-  // A review without a reply provides no fatal finding. Report the missing result before continuing.
-  assert.equal(silent.result.stopped, null);
-  assert.ok(silent.logs.some((line) => line.includes('the review did not answer')));
-  assert.deepEqual(silent.result.redteam, []);
+});
+
+// Until 2026-11-29 a review that did not answer left one line of the log: the plan was built unread though its
+// owner had asked for it to be read, and at a close its first findings were reported as "still hold" with nobody
+// having looked again.
+test('a plan review that was asked for and did not answer stops the run before anything is built', async () => {
+  const steps = { plan: plan('m1'), build: built, verify: proven, close: closed, redteam: () => null };
+  const ran = await run({ request: '요금 계산', redteam: 'plan' }, steps);
+  assert.deepEqual(ran.allCalls.map((c) => c.label), ['facts', 'plan', 'redteam:plan']);
+  assert.match(ran.result.stopped, /^nothing was built in this run: a review of the plan was asked for \(redteam "plan"\) and it did not answer, so nobody has read the plan as it stands\. The plan is at \.sz\/spec\.md\. Start the run again to have it reviewed\. Building without that review is the owner's to say: then start it with no redteam\.$/);
+  assert.deepEqual(ran.result.notBuilt, ['title m1']);
+  assert.deepEqual(ran.result.redteam, [{ at: 'plan', unanswered: true }]);
+  assert.ok(ran.logs.some((line) => line.includes('the review did not answer')));
+  // With the close review asked for as well, going on without the plan's is said so that the other is kept.
+  const both = await run({ request: '요금 계산', redteam: 'both' }, steps);
+  assert.match(both.result.stopped, /\(redteam "both"\)[\s\S]*then start it with redteam "close"\.$/);
+  // The plan is reviewed at every start: where an earlier run closed a milestone, that one is not called unbuilt.
+  const resumed = await run({ request: '요금 계산', redteam: 'plan' }, { ...steps, plan: () => ({ mode: 'continue', summary: 's', milestones: [{ id: 'm1', title: 'title m1', builds: 'b', claims: [claim('one'), claim('two')], state: 'closed', contractId: 'm1' }, { id: 'm2', title: 'title m2', builds: 'b', claims: [claim('one'), claim('two')] }] }) });
+  assert.match(resumed.result.stopped, /^nothing was built in this run: /);
+  assert.deepEqual(resumed.result.notBuilt, ['title m2']);
+});
+
+test('a second look that did not answer says the fault is not known to hold, not that it still holds', async () => {
+  const finding = '요금표와 맞지 않음';
+  const fatal = { checks: [{ what: finding, why: '옛 요율', weight: 'fatal', where: '2번 화면' }], fatal: [finding] };
+  const steps = { plan: plan('m1'), build: built, verify: proven, close: closed, redteam: (call: Call) => (call.label.endsWith(':again') ? null : fatal) };
+  const ran = await run({ request: '검토', redteam: 'close' }, { ...steps, fix: () => ({ fixed: ['요율을 요금표에서 다시 읽었다'] }) });
+  assert.deepEqual(labels(ran.calls), ['plan', 'build:m1', 'verify:m1', 'redteam:m1', 'fix:m1:review', 'verify:m1:again', 'redteam:m1:again']);
+  assert.match(ran.result.stopped, /mended once where its close review found a fault, and the second look at what the review found did not answer: whether 1 fault\(s\) still hold is not known: 요금표와 맞지 않음\. Its contract stays open/);
+  assert.doesNotMatch(ran.result.stopped, /fault\(s\) still hold: /);
+  assert.deepEqual(ran.result.redteam.map((r: { again?: boolean; unanswered?: boolean }) => [r.again === true, r.unanswered === true]), [[false, false], [true, true]]);
+  assert.equal(ran.result.milestones[0].report, null);
+  // What the mend itself says it could not make true is said beside it, as the mend's word.
+  const unmade = await run({ request: '검토', redteam: 'close' }, { ...steps, fix: () => ({ fixed: [], notFixed: ['요율표가 로그인 뒤에만 열린다'] }) });
+  assert.match(unmade.result.stopped, /is not known: 요금표와 맞지 않음\. The mend itself says it could not make this true: 요율표가 로그인 뒤에만 열린다\. Its contract stays open/);
+});
+
+test('a mend that did not answer is not a mend that changed nothing', async () => {
+  const finding = '요금표와 맞지 않음';
+  const ran = await run({ request: '검토', redteam: 'close' }, {
+    plan: plan('m1'), build: built, verify: proven, close: closed,
+    redteam: () => ({ checks: [], fatal: [finding] }),
+    fix: () => null,
+  });
+  assert.deepEqual(labels(ran.calls), ['plan', 'build:m1', 'verify:m1', 'redteam:m1', 'fix:m1:review']);
+  assert.match(ran.result.stopped, /its close review found 1 fault\(s\): 요금표와 맞지 않음\. The mend did not answer: nothing is known to have been changed, and nobody has looked again\. Its contract stays open/);
+  assert.doesNotMatch(ran.result.stopped, /mended once|still hold/);
 });
 
 // A fatal finding at the close used to stop the run there (labels ending at redteam:m1), with no way to mend it.
@@ -929,11 +971,14 @@ test('a closing review found wrong is mended once, every claim is shown again, a
   const finding = '요금표와 맞지 않음';
   const fatalAnswer = { checks: [{ what: finding, why: '두 번째 화면이 옛 요율을 쓴다', weight: 'fatal', where: '2번 화면' }], fatal: [finding] };
   const steps = { plan: plan('m1'), build: built, verify: proven, close: closed };
-  // No answer: nothing is known to be wrong, and the milestone closes as before.
+  // No answer: every claim was shown by someone who did not build it, so the milestone closes, and the run says
+  // in its log and in what it returns that the review asked for did not answer.
   const silent = await run({ request: '검토', redteam: 'close' }, { ...steps, redteam: () => null });
   assert.deepEqual(labels(silent.calls), ['plan', 'build:m1', 'verify:m1', 'redteam:m1', 'close:m1']);
   assert.equal(silent.result.stopped, null);
   assert.ok(silent.logs.some((line) => line.includes('the review did not answer')));
+  assert.ok(silent.logs.includes('title m1: closes without the close review that was asked for: the review did not answer'));
+  assert.deepEqual(silent.result.redteam, [{ at: 'close', milestone: 'm1', unanswered: true }]);
 
   // Mended, shown again, looked at again: none of it holds, and the milestone closes.
   const mended = await run({ request: '검토', redteam: 'close' }, {

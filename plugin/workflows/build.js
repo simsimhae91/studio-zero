@@ -1,7 +1,7 @@
 export const meta = {
   name: 'build',
   description: 'Build a product, or grow one that exists, to the end, unattended: for a new product with screens, first every screen planned, drawn as one clickable prototype, measured, and put before the owner, whose word it waits for; then a spec (new, or the existing one extended), then for each milestone a frozen contract, the build, a verification by an agent that did not build it which also shows again what stood before, fixes, and a page of evidence. Milestones follow one another unless the plan puts some side by side: those are built at the same time in folders of their own, brought together, and everything that stands is shown again on the product as joined',
-  whenToUse: 'A new product, or a change of several features to a product that already has a spec (lane L), after the owner has been put the questions only they can answer (a few, each a choice they can tap) and has asked for it to run to the end without them. Typing the command is not an answer to those questions: ask first, then start it with asked and answers (args is an object: { request, asked, answers, redteam?, design? }). One of those questions is always whether a red team review is added, since only this run can add one and the owner has no other place to say so: "레드팀 검토를 붙일까요?" (안 함 / 계획만 / 마감만 / 둘 다), each answer with what it costs (a review in a new conversation before the plan is built, before each milestone closes, or both; about 5 to 10 minutes for each milestone reviewed, an estimate until a real run has measured it). Pass what they chose as redteam: "plan" | "close" | "both", and leave it out for 안 함. Every later start of the same request (after their word on the prototype, after a stop) passes the same options again. The run\'s first line says which options it started with: read it back to the owner. Before a run that will draw a new product\'s screens, try one search with Mobbin and one with Refero (one result, generic words, nothing of the owner\'s); if neither answers, ask the owner once, in the same dialog as the questions: "Mobbin과 Refero가 연결되어 있지 않습니다. 연결하시겠어요?" (connect: they sign in with /mcp and you search again; go on: the screens are drawn from the house library alone). A new product with screens is drawn before anything of it is built: the first run plans and draws every screen, measures them, and stops with the prototype. Open .sz/design/prototype.html for the owner, record what they say in their words (sz-eyes contract judged design feel --verdict yes|no --said "<their words>"), and start the workflow again: on yes it builds the first pass to the drawing, on no it draws again what they said. Only design: "go" in args takes a run from the measured prototype straight into building without their word, and only the owner can ask for it (a prototype waits fifteen minutes; a build nobody wanted costs two hours). For a new product, right after starting the run that builds its first pass (after their yes, with design: "go", or for a product with no screens), start in the background a wait for its builder to say it stands (until sz-eyes contract built > /dev/null 2>&1; do sleep 20; done; sz-eyes contract built: it prints the contract and how the product is started, about an hour in; nothing else answers before the first pass is closed, hours later). When that returns, make a copy of the product (sz-eyes copy <a folder outside the project> --with <what .sz/map.md says is built and not in git>), start the copy the way that line says and tell the owner its address, and that it is still being verified: they see the whole product then, not when everything is finished. facts: "auto" (default) reads once what an authority publishes that the product needs, and later runs use the page it left (for 30 days, or until a request needs a criterion the page lacks); "on" has the publishers read again whatever the page says; "off" skips it. redteam: "plan" | "close" | "both" adds a review in a new conversation before building a plan or closing a milestone (any other word stops the run before it starts); a fatal finding at the close is mended once, every claim shown again and the finding looked at again, and only what still holds stops the run. Another model is used only when redteamModel names one distinct from the original. While it runs it says where it is (the look begun and back with its figures, each fix, each ruling) in lines the owner sees in the workflow view; you are woken only when it ends, so keep a background wait on its journal and tell the owner in one line when a stage ends (sz:work has the command). Where it stops with a claim still shown false, that contract stays open and the stop names the three ways on (start again; have the claim\'s own words ruled wrong; close it as it is on the owner\'s own words, --accepted): put those to the owner as it names them. A line in the backlog closes no contract, so do not offer one.',
+  whenToUse: 'A new product, or a change of several features to a product that already has a spec (lane L), after the owner has been put the questions only they can answer (a few, each a choice they can tap) and has asked for it to run to the end without them. Typing the command is not an answer to those questions: ask first, then start it with asked and answers (args is an object: { request, asked, answers, redteam?, design? }). One of those questions is always whether a red team review is added, since only this run can add one and the owner has no other place to say so: "레드팀 검토를 붙일까요?" (안 함 / 계획만 / 마감만 / 둘 다), each answer with what it costs (a review in a new conversation before the plan is built, before each milestone closes, or both; about 5 to 10 minutes for each milestone reviewed, an estimate until a real run has measured it). Pass what they chose as redteam: "plan" | "close" | "both", and leave it out for 안 함. Every later start of the same request (after their word on the prototype, after a stop) passes the same options again. The run\'s first line says which options it started with: read it back to the owner. Before a run that will draw a new product\'s screens, try one search with Mobbin and one with Refero (one result, generic words, nothing of the owner\'s); if neither answers, ask the owner once, in the same dialog as the questions: "Mobbin과 Refero가 연결되어 있지 않습니다. 연결하시겠어요?" (connect: they sign in with /mcp and you search again; go on: the screens are drawn from the house library alone). A new product with screens is drawn before anything of it is built: the first run plans and draws every screen, measures them, and stops with the prototype. Open .sz/design/prototype.html for the owner, record what they say in their words (sz-eyes contract judged design feel --verdict yes|no --said "<their words>"), and start the workflow again: on yes it builds the first pass to the drawing, on no it draws again what they said. Only design: "go" in args takes a run from the measured prototype straight into building without their word, and only the owner can ask for it (a prototype waits fifteen minutes; a build nobody wanted costs two hours). For a new product, right after starting the run that builds its first pass (after their yes, with design: "go", or for a product with no screens), start in the background a wait for its builder to say it stands (until sz-eyes contract built > /dev/null 2>&1; do sleep 20; done; sz-eyes contract built: it prints the contract and how the product is started, about an hour in; nothing else answers before the first pass is closed, hours later). When that returns, make a copy of the product (sz-eyes copy <a folder outside the project> --with <what .sz/map.md says is built and not in git>), start the copy the way that line says and tell the owner its address, and that it is still being verified: they see the whole product then, not when everything is finished. facts: "auto" (default) reads once what an authority publishes that the product needs, and later runs use the page it left (for 30 days, or until a request needs a criterion the page lacks); "on" has the publishers read again whatever the page says; "off" skips it. redteam: "plan" | "close" | "both" adds a review in a new conversation before building a plan or closing a milestone (any other word stops the run before it starts); a fatal finding at the close is mended once, every claim shown again and the finding looked at again, and only what still holds stops the run. A review that does not answer is not taken for one that found nothing: of the plan, the run stops before anything is built; at a close, the milestone closes on its verified claims and the result names the review as unanswered (redteam: [{ ..., unanswered: true }]), which you tell the owner. Another model is used only when redteamModel names one distinct from the original. While it runs it says where it is (the look begun and back with its figures, each fix, each ruling) in lines the owner sees in the workflow view; you are woken only when it ends, so keep a background wait on its journal and tell the owner in one line when a stage ends (sz:work has the command). Where it stops with a claim still shown false, that contract stays open and the stop names the three ways on (start again; have the claim\'s own words ruled wrong; close it as it is on the owner\'s own words, --accepted): put those to the owner as it names them. A line in the backlog closes no contract, so do not offer one.',
   phases: [
     { title: 'Plan', detail: 'the spec and its milestones, each with the claims that make it done' },
     { title: 'Design', detail: 'for a new product with screens: every screen planned, drawn as one prototype and measured, then put before the owner before anything is built' },
@@ -586,6 +586,12 @@ Change no product code and record no verdict. fatal = this cannot stand as it is
   const what = `red team on ${planning ? 'the plan' : m.title}${narrow ? ', on what it found before' : ''}`
   if (!review) {
     log(`${what}: the review did not answer`)
+    // A review that did not answer is not a review: what it was asked to look at has not been looked at, and the
+    // run says so where its findings would be. (Until 2026-11-29 it left no trace but a line of the log: a plan
+    // whose review was asked for was built unread, and a fault nobody had looked at again was reported as still
+    // holding. Read in the code and shown with agents that answer from a table; no real run has yet had a review
+    // go unanswered, and none before 2026-11-27 carried a review at all.)
+    reviews.push({ at, ...(planning ? {} : { milestone: m.id }), ...(narrow ? { again: true } : {}), unanswered: true })
     return null
   }
   const checks = review.checks ?? []
@@ -867,10 +873,18 @@ if (design === 'waiting' || design === 'needed' || design === 'again') return st
 if (!Array.isArray(plan.milestones) || plan.milestones.length === 0) return { error: 'no plan came back' }
 if (redteam === 'plan' || redteam === 'both') {
   const review = await redTeam('plan', null, null)
-  if (review && review.fatal.length > 0) {
+  // The owner asked for the plan to be read before two hours are built on it: unread, it is not built.
+  if (!review) {
+    // The plan is reviewed at every start, also of a run that takes up a product with milestones closed: so
+    // "in this run", and what is not built leaves out what an earlier run closed.
+    const stopped = `nothing was built in this run: a review of the plan was asked for (redteam "${redteam}") and it did not answer, so nobody has read the plan as it stands. The plan is at .sz/spec.md. Start the run again to have it reviewed. Building without that review is the owner's to say: then start it with ${redteam === 'both' ? 'redteam "close"' : 'no redteam'}.`
+    log(stopped)
+    return { mode: plan.mode || null, summary: plan.summary || '', decided: plan.decided || [], spec: '.sz/spec.md', design: designed, milestones: [], joins: [], forOwner: [], notBuilt: plan.milestones.filter((m) => m.state !== 'closed').map((m) => m.title), needed, redteam: reviews, stopped }
+  }
+  if (review.fatal.length > 0) {
     const stopped = `nothing was built: ${review.fatal.join('; ')}. The findings are in .sz/backlog.md. The plan stands at .sz/spec.md. Review the request and answers, and start again.`
     log(stopped)
-    return { mode: plan.mode || null, summary: plan.summary || '', decided: plan.decided || [], spec: '.sz/spec.md', design: designed, milestones: [], joins: [], forOwner: [], notBuilt: plan.milestones.map((m) => m.title), needed, redteam: reviews, stopped }
+    return { mode: plan.mode || null, summary: plan.summary || '', decided: plan.decided || [], spec: '.sz/spec.md', design: designed, milestones: [], joins: [], forOwner: [], notBuilt: plan.milestones.filter((m) => m.state !== 'closed').map((m) => m.title), needed, redteam: reviews, stopped }
   }
 }
 // A first pass whose screens were drawn and judged (or let go on) is built to the drawing and held to it.
@@ -1560,6 +1574,9 @@ ${round === 1 && earlier ? 'An earlier run found these and stopped; it, or someo
     if (verdict.refuted.length + broken.length > 0) log(`${m.title}: the close review is skipped: the milestone cannot close (${verdict.refuted.length} claim(s) shown false, ${broken.length} promise(s) of earlier work broken)`)
     else {
       const first = await redTeam('close', m, built, runAgent, where)
+      // Every claim of it was shown by someone who did not build it, so it closes; what it lacks is the look for
+      // what no claim covers, and the run says so here and in what it returns (`redteam`, "unanswered").
+      if (!first) log(`${m.title}: closes without the close review that was asked for: the review did not answer`)
       if (first && first.fatal.length > 0) {
         // A fatal finding is a fault no claim covers. Until 2026-11-26 it stopped the run there, with no way to mend
         // it: started again, the run verified the milestone again (10 to 20 minutes), paid for the same review and
@@ -1578,26 +1595,37 @@ ${first.fatal.map((f) => `- ${f}`).join('\n')}${seen.length > 0 ? `\nWhere it sa
 Find the cause of each in the product and mend it there; where it is one case of a kind, mend the kind. Every claim of the contract was shown true before this review, and whoever looks next shows each again on the product as you leave it: run the project's quick checks (its type check and its tests of pure rule) and the check of each claim your change reaches, and leave them passing. A check that stops passing means the product is wrong, not the check. Do not edit the contract, the flows or tests it froze, or those of earlier work, and record no verdicts. Commit the fix. What cannot be made true with what is at hand goes under "notFixed", one line each with what it needs; nothing is put in as an example. Do not leave a server running.`,
           { label: `fix:${m.id}:review`, phase: 'Close', ...effort('build'), ...model('build'), schema: MENDED },
         )
-        const notFixed = ((mendedReview && mendedReview.notFixed) || []).map((line) => String(line)).filter((line) => line.trim() !== '')
-        let second = null
-        if (mendedReview) {
-          const after = await lookAgain({ claims: [], facts: {}, standing: [], noticed: verdict.noticed === null ? null : verdict.noticed || [] })
-          if (!after) {
-            stopped = `milestone "${m.title}" was mended where its close review found a fault, and nobody could look at it again (the verifier did not answer). Its contract stays open, and the findings are in ${backlog}.`
-            log(stopped)
-            return { entry, stopped }
-          }
-          takeLook(after)
-          broken = verdict.broken || []
-          entry = entryNow()
-          if (verdict.refuted.length + broken.length > 0) {
-            stopped = `milestone "${m.title}" was mended where its close review found a fault, and the mend left ${verdict.refuted.length} claim(s) shown false and ${broken.length} promise(s) of earlier work broken: ${[...verdict.refuted.map((r) => `${r.id} (${r.fact})`), ...broken.map((b) => `${b.key} (${b.fact})`)].join('; ')}. Its contract stays open: started again, the run takes it up at the fix. The review's findings are in ${backlog}.`
-            log(stopped)
-            return { entry, stopped }
-          }
-          second = await redTeam('close', m, built, runAgent, where, first.fatal)
+        // No answer from the mend is not a mend that changed nothing: nothing is known of it, and the run does not
+        // go on to say "mended once" and "still hold" of faults nobody touched or looked at again.
+        if (!mendedReview) {
+          stopped = `milestone "${m.title}" was verified, and its close review found ${first.fatal.length} fault(s): ${first.fatal.join('; ')}. The mend did not answer: nothing is known to have been changed, and nobody has looked again. Its contract stays open, and the findings are in ${backlog}. Started again, the run verifies this milestone and reviews it again from the start.`
+          log(stopped)
+          return { entry, stopped }
         }
-        const survived = [...new Set([...notFixed, ...(second ? second.fatal : first.fatal)])]
+        const notFixed = (mendedReview.notFixed || []).map((line) => String(line)).filter((line) => line.trim() !== '')
+        const after = await lookAgain({ claims: [], facts: {}, standing: [], noticed: verdict.noticed === null ? null : verdict.noticed || [] })
+        if (!after) {
+          stopped = `milestone "${m.title}" was mended where its close review found a fault, and nobody could look at it again (the verifier did not answer). Its contract stays open, and the findings are in ${backlog}.`
+          log(stopped)
+          return { entry, stopped }
+        }
+        takeLook(after)
+        broken = verdict.broken || []
+        entry = entryNow()
+        if (verdict.refuted.length + broken.length > 0) {
+          stopped = `milestone "${m.title}" was mended where its close review found a fault, and the mend left ${verdict.refuted.length} claim(s) shown false and ${broken.length} promise(s) of earlier work broken: ${[...verdict.refuted.map((r) => `${r.id} (${r.fact})`), ...broken.map((b) => `${b.key} (${b.fact})`)].join('; ')}. Its contract stays open: started again, the run takes it up at the fix. The review's findings are in ${backlog}.`
+          log(stopped)
+          return { entry, stopped }
+        }
+        const second = await redTeam('close', m, built, runAgent, where, first.fatal)
+        // The second look did not answer: the faults were mended and every claim shown again, and whether they
+        // hold now is not known. That is said as it is, not as "still hold".
+        if (!second) {
+          stopped = `milestone "${m.title}" was verified, mended once where its close review found a fault, and the second look at what the review found did not answer: whether ${first.fatal.length} fault(s) still hold is not known: ${first.fatal.join('; ')}${notFixed.length > 0 ? `. The mend itself says it could not make this true: ${notFixed.join('; ')}` : ''}. Its contract stays open, and the findings are in ${backlog}. Started again, the run verifies this milestone and reviews it again from the start, and nothing carries these into a fix: the owner may rather say what to do about them first.`
+          log(stopped)
+          return { entry, stopped }
+        }
+        const survived = [...new Set([...notFixed, ...second.fatal])]
         if (survived.length > 0) {
           stopped = `milestone "${m.title}" was verified, mended once where its close review found a fault, and ${survived.length} fault(s) still hold: ${survived.join('; ')}. Its contract stays open, and the findings are in ${backlog}. Started again, the run verifies this milestone and reviews it again from the start, and nothing carries these into a fix: the owner may rather say what to do about them first.`
           log(stopped)
