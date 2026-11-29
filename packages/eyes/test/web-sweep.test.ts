@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { planScreens, screensFrom } from '../src/sweep.ts';
+import { defaultThemeFindings, planScreens, renderSweep, repeats, sameView, screensFrom, type Sweep, type View } from '../src/sweep.ts';
+import { oklabOf } from '../src/web.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '../src/cli.ts');
@@ -43,6 +44,44 @@ const ABOUT = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <style>body{margin:0;padding:24px;min-height:320px;font:16px/1.5 system-ui,sans-serif;color:#111;background:#fff}</style></head>
 <body><h1>About</h1><p>A small page that holds at every size.</p></body></html>`;
 
+// A prototype as the design stage draws one, made the way the ones on the owner's disk are. It opens on an overview
+// (every screen as a sheet) and shows that overview again at a hash it has no screen for. The overview is never the
+// same picture twice: a dot on it pulses and a figure in one sheet ticks, as something moves on 19 of the 25 real
+// prototypes a sweep was tried on (2026-11-29). It has the words of a small real one, a couple of dozen. A screen takes a state after `~`, and a state nobody drew shows the screen as it is.
+// The theme comes from `?t=`, and the page writes the one it shows back into its address. PT-01 has a surface of
+// its own (a splash in the brand's colour); the others stand on the theme's background.
+const prototype = (first: 'plain' | 'cream' | 'paper'): string => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prototype</title>
+<style>
+:root{--bg:#fff}
+:root[data-theme="cream"]{--bg:oklch(0.962 0.009 85)}
+:root[data-theme="paper"]{--bg:linear-gradient(#FBF6EC,#F3EAD8)}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#111;background:var(--bg)}
+section,#overview{display:none;padding:24px;min-height:320px}
+section.on,#overview.on{display:block}
+#PT-01{min-height:100vh;box-sizing:border-box;background:#3b2bd6;color:#fff}
+button{min-width:44px;min-height:44px;font:inherit;color:#111;background:#fff;border:1px solid #111;padding:8px 16px}
+.sheet{border:1px solid #111;padding:12px;margin:12px 0}
+.dot{width:16px;height:16px;border-radius:8px;background:#3b2bd6;animation:pulse .4s linear infinite alternate}
+@keyframes pulse{from{opacity:.2;transform:scale(.6)}to{opacity:1;transform:scale(1.4)}}
+</style></head><body>
+<div id="overview"><h1>Every screen of the product</h1><p>Press a sheet to open it large.</p><div class="dot"></div>
+<p>Themes</p><p>Plain</p><p>Cream</p><p>Press one and every screen follows.</p>
+<div class="sheet"><h2>Welcome</h2><p>A splash in the brand colour.</p><p>Start here today.</p><p>Begin</p></div>
+<div class="sheet"><h2>Entries</h2><p>Three entries this week.</p><p>Steps so far <span id="tick">0</span></p><p>Add one</p></div>
+<div class="sheet"><h2>Settings</h2><p>Reminders are on.</p><p>Change the hour.</p><p>Quiet after ten at night.</p></div>
+<div class="sheet"><h2>Parts</h2><p>The row at its longest name.</p><p>The card at its largest figure.</p><p>Two long names side by side.</p></div></div>
+<section id="PT-01"><h1>Welcome</h1><p>Start here today.</p><button>Begin</button></section>
+<section id="PT-02"><h1>Entries</h1><p>Three entries this week.</p><button>Add one</button></section>
+<section id="PT-03"><h1>Settings</h1><p>Reminders are on.</p><button>Change the hour</button></section>
+<script>
+const theme=new URLSearchParams(location.search).get('t')||'${first}';document.documentElement.dataset.theme=theme;
+history.replaceState(null,'',location.pathname+'?t='+theme+location.hash);
+let n=0;setInterval(()=>{document.getElementById('tick').textContent=String(++n)},60);
+function show(){const id=decodeURIComponent(location.hash.slice(1)).split('~')[0];const hit=id?document.getElementById(id):null;const screen=hit&&hit.tagName==='SECTION'?hit:null;
+for(const s of document.querySelectorAll('section'))s.classList.toggle('on',s===screen);document.getElementById('overview').classList.toggle('on',!screen);window.scrollTo(0,0)}
+addEventListener('hashchange',show);show();
+</script></body></html>`;
+
 let url = '';
 let pageLoads = 0;
 const server = createServer((req, res) => {
@@ -52,6 +91,9 @@ const server = createServer((req, res) => {
     pageLoads++;
     send(res, 200, PAGE);
   } else if (path === '/about') send(res, 200, ABOUT);
+  else if (path === '/prototype') send(res, 200, prototype('plain'));
+  else if (path === '/tinted') send(res, 200, prototype('cream'));
+  else if (path === '/gradient') send(res, 200, prototype('paper'));
   else if (path === '/note') setTimeout(() => send(res, 200, 'This sentence is far too long to fit inside its narrow box'), 700);
   else send(res, 404, '<!doctype html><title>Not found</title><h1>Not found</h1>');
 });
@@ -141,8 +183,11 @@ test('a sweep in which every screen holds exits 0, and a hash that shows nothing
   if (why) return t.skip(why);
   assert.equal(run.code, 0, `${run.out}\n${run.err}`);
   assert.deepEqual(namesIn(run.out), ['HM-01', 'HM-04', 'nowhere', 'about']);
-  assert.match(lastLine(run.out), /^4 screens, 4 hold, 0 findings above minor in all/);
+  assert.match(lastLine(run.out), /^4 screens, 4 hold, 0 findings above minor in all; 1 screen repeats another picture; every screen holds/);
   assert.doesNotMatch(run.out, /could not be opened/);
+  // What it repeats is said, and not judged: of a page that is not a prototype, two addresses may well be one screen.
+  assert.match(blocks(run.out).get('nowhere')!, /^ {2}the same picture as HM-01\n {2}nothing above minor/m);
+  assert.doesNotMatch(run.out, /not shown alone/);
   assert.deepEqual(readdirSync(out).sort(), ['HM-01-desktop.png', 'HM-04-desktop.png', 'about-desktop.png', 'nowhere-desktop.png']);
 });
 
@@ -178,6 +223,148 @@ test('--json gives the same as an object: for each screen its name, address, pic
   assert.ok(swept.screens[1]!.findings.some((f) => f.rule === 'touch/target-size' && f.severity !== 'minor'), JSON.stringify(swept.screens[1]!.findings));
   assert.ok(swept.screens[0]!.findings.every((f) => f.severity === 'minor'));
   assert.deepEqual([swept.holding, swept.findingsAboveMinor, swept.notHolding], [1, 1, ['HM-03', 'missing']]);
+});
+
+// 2026-11-29: a screen left out of a prototype shows its overview, on which nothing is cut off, and the sweep counted
+// it as holding. Telling the pictures apart was left to an agent, by `shasum`, and a picture of an overview is not
+// the same twice.
+test('a screen a prototype does not have is caught by the sweep itself, though its overview is never the same picture twice', async (t) => {
+  const out = folder();
+  const run = await sweep(`${url}prototype`, '--hash', 'PT-01', '--hash', 'PT-02', '--hash', 'PT-09', '--hash', 'PT-03', '--prototype', '--json', '--out', out);
+  const why = cannotLook(run);
+  if (why) return t.skip(why);
+  assert.equal(run.code, 1, `${run.out}\n${run.err}`);
+  const swept = JSON.parse(run.out) as Sweep;
+  assert.deepEqual(swept.same, [{ screen: 'PT-09', of: '(overview)' }]);
+  assert.deepEqual(swept.screens.map((s) => [s.name, s.holds]), [['PT-01', true], ['PT-02', true], ['PT-09', false], ['PT-03', true]]);
+  assert.deepEqual(swept.screens.find((s) => s.name === 'PT-09')!.findings.filter((f) => f.severity !== 'minor'), [], 'nothing measured is wrong with an overview: only that it is one');
+  assert.deepEqual([swept.holding, swept.notHolding], [3, ['PT-09']]);
+  const text = renderSweep(swept);
+  assert.match(blocks(text).get('PT-09')!, /^ {2}shows what the page shows where it has no screen \(its overview\): not shown alone at this address\n {2}nothing above minor/m);
+  assert.match(lastLine(text), /^4 screens, 3 hold, 0 findings above minor in all; 1 screen repeats another picture; not holding: PT-09\b/);
+  // The overview's own picture is not kept among the screens' pictures.
+  assert.deepEqual(readdirSync(out).sort(), ['PT-01-phone.png', 'PT-02-phone.png', 'PT-03-phone.png', 'PT-09-phone.png']);
+
+  // The overview itself is measured as the address with no hash, and repeats nothing, though a screen left out
+  // was measured before it.
+  const over = await sweep(`${url}prototype`, '--hash', 'PT-09', '--path', '/prototype', '--prototype', '--json', '--out', folder());
+  assert.deepEqual((JSON.parse(over.out) as Sweep).screens.map((s) => [s.name, s.same]), [['PT-09', '(overview)'], ['prototype', null]]);
+
+  // Without the word that it is a prototype the sweep knows nothing of an overview: the screen holds, as it did.
+  const plain = await sweep(`${url}prototype`, '--hash', 'PT-01', '--hash', 'PT-09', '--out', folder());
+  assert.equal(plain.code, 0, `${plain.out}\n${plain.err}`);
+  assert.doesNotMatch(plain.out, /overview|as a prototype/);
+});
+
+test('a drawing whose address shows the screen it is a state of repeats that screen, and does not hold in a prototype', async (t) => {
+  const run = await sweep(`${url}prototype`, '--hash', 'PT-02', '--hash', 'PT-02~long', '--prototype', '--out', folder());
+  const why = cannotLook(run);
+  if (why) return t.skip(why);
+  assert.equal(run.code, 1, `${run.out}\n${run.err}`);
+  assert.match(blocks(run.out).get('PT-02-long')!, /^ {2}the same picture as PT-02: one of the two is not drawn at its own address$/m);
+  assert.match(blocks(run.out).get('PT-02')!, /nothing above minor/);
+  assert.match(lastLine(run.out), /; 1 screen repeats another picture; not holding: PT-02-long\b/);
+});
+
+// 2026-11-27: the owner called cream and paper backgrounds what a machine draws, and the rule written that day (the
+// default theme's background is white or a neutral grey, a tint is a theme to press) was held by nothing but words.
+test('a prototype whose default theme has a tinted background does not hold, whichever theme is swept, and a tint that is only a theme to press is not judged', async (t) => {
+  const tinted = await sweep(`${url}tinted`, '--hash', 'PT-01', '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--out', folder());
+  const why = cannotLook(tinted);
+  if (why) return t.skip(why);
+  assert.equal(tinted.code, 1, `${tinted.out}\n${tinted.err}`);
+  // The colour is written in oklch(), as the design skill asks: read as text it would have been taken for white.
+  assert.match(tinted.out.split('\n')[0]!, /measured by the universal bar as a prototype \(default theme's background #F5F2EC \(L 0\.962, C 0\.0086\)\); pictures in /);
+  // Said once, on the first screen it is painted behind: PT-01 has a surface of its own.
+  assert.match(blocks(tinted.out).get('PT-02')!, /^ {2}- major design\/background-tint: the default theme's background #F5F2EC \(L 0\.962, C 0\.0086\), behind 2 of 3 screens, has a hue of its own/m);
+  for (const name of ['PT-01', 'PT-03']) assert.match(blocks(tinted.out).get(name)!, /nothing above minor/, name);
+  assert.match(lastLine(tinted.out), /^3 screens, 2 hold, 1 finding above minor in all; not holding: PT-02\b/);
+
+  // Swept in its plain theme, its default is still the tinted one.
+  const pressed = await sweep(`${url}tinted?t=plain`, '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--out', folder());
+  assert.equal(pressed.code, 1, pressed.out);
+  assert.match(blocks(pressed.out).get('PT-02')!, /design\/background-tint/);
+
+  // Where the default is white, the cream theme is one the owner may press: swept in it, nothing is said of it.
+  const chosen = await sweep(`${url}prototype?t=cream`, '--hash', 'PT-01', '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--out', folder());
+  assert.equal(chosen.code, 0, `${chosen.out}\n${chosen.err}`);
+  assert.match(chosen.out.split('\n')[0]!, /as a prototype \(default theme's background #FFFFFF \(L 1\.000, C 0\.0000\)\)/);
+  assert.doesNotMatch(chosen.out, /background-tint/);
+
+  // And where the owner has chosen a theme and their yes is about to be recorded, no background is measured at
+  // all: a default they passed over, tinted in a prototype drawn before the rule, does not stand in their way.
+  const owners = await sweep(`${url}tinted?t=cream`, '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--theme-by', 'owner', '--out', folder());
+  assert.equal(owners.code, 0, `${owners.out}\n${owners.err}`);
+  assert.match(owners.out.split('\n')[0]!, /measured by the universal bar as a prototype, in a theme its owner chose \(no background is judged\); pictures in /);
+
+  // A gradient across the screens has no one colour: the sweep says it could not read the background, and does
+  // not take the white under it for an answer.
+  const gradient = await sweep(`${url}gradient`, '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--out', folder());
+  assert.equal(gradient.code, 0, `${gradient.out}\n${gradient.err}`);
+  assert.match(gradient.out.split('\n')[0]!, /as a prototype \(default theme's background could not be read: a picture or a gradient is painted across its screens, or none of them opened\); pictures in /);
+  const refused = await sweep(`${url}tinted`, '--hash', 'PT-02', '--theme-by', 'owner');
+  assert.notEqual(refused.code, 0, refused.out);
+  assert.equal(refused.out, '', 'nothing is swept');
+  assert.match(refused.err, /--theme-by goes with --prototype/);
+});
+
+test('the background rule is measured in OKLab: white and a neutral grey pass, a cream does not, and a dark background may have a hue', () => {
+  const near = (value: number, want: number, slack: number): boolean => Math.abs(value - want) <= slack;
+  for (const [hex, L, C] of [['#FFFFFF', 1, 0], ['#F7F7F8', 0.9764, 0.00132], ['#FAF7F0', 0.9765, 0.0098], ['#171613', 0.2002, 0.00605]] as const) {
+    const lab = oklabOf(hex);
+    assert.ok(near(lab.L, L, 0.002) && near(lab.C, C, 0.0006), `${hex}: ${JSON.stringify(lab)}`);
+  }
+  const of = (hex: string) => defaultThemeFindings({ hex, ...oklabOf(hex), behind: 20, of: 24 });
+  const cream = of('#FAF7F0');
+  assert.deepEqual(cream.map((f) => [f.rule, f.severity]), [['design/background-tint', 'major']]);
+  assert.match(cream[0]!.message, /^the default theme's background #FAF7F0 \(L 0\.977, C 0\.0098\), behind 20 of 24 screens, has a hue of its own/);
+  // The greys and the white of the owner's own prototypes pass, the cream and paper ones do not; a night theme is not a tint.
+  for (const hex of ['#FFFFFF', '#F7F7F8', '#F6F6F6', '#F6F5F3', '#F2F4F6']) assert.deepEqual(of(hex), [], hex);
+  for (const hex of ['#F5F2EC', '#F3F1E8', '#EAE3D5']) assert.equal(of(hex).length, 1, hex);
+  for (const hex of ['#171613', '#0A121C', '#19192A', '#0C2229']) assert.deepEqual(of(hex), [], `${hex} is dark`);
+  // A colour of the middle is neither a neutral grey nor dark.
+  assert.equal(of('#8FB8E8').length, 1);
+});
+
+test('an overview is told by its words where its picture moves, and one screen repeats another only by picture and words both', () => {
+  const view = (digest: string, ...words: string[]): View => ({ digest, words: new Set(words) });
+  const sheets = Array.from({ length: 30 }, (_, n) => `the words of sheet ${n}`);
+  const overview = view('a', 'Every screen of the product', ...sheets, 'Steps so far', '41');
+  // The same overview a moment later: another picture, and a figure that has ticked on.
+  assert.ok(sameView(overview, view('b', 'Every screen of the product', ...sheets, 'Steps so far', '42')));
+  assert.ok(sameView(overview, view('a')), 'the same picture is the same view, whatever was read of its words');
+  // A screen that is there has its own sheet's words and none of the rest: the nearest a real one came was 0.64.
+  assert.ok(!sameView(overview, view('c', ...sheets.slice(0, 20))));
+  assert.ok(!sameView(overview, view('c', 'Every screen of the product', ...sheets.slice(0, 22))), 'two thirds of the words is not the overview');
+  assert.ok(!sameView(view('a2'), view('b2')), 'two pages with no words are told apart by their pictures alone');
+
+  const list = view('p', 'Friends', 'Minji', 'Jihun');
+  assert.ok(repeats(list, view('p', 'Jihun', 'Friends', 'Minji')));
+  // At its limits the list's long rows begin under the first screenful: the same picture, and not the same words.
+  assert.ok(!repeats(list, view('p', 'Friends', 'Minji', 'Jihun', 'A name of twelve letters')));
+  // The same words in another colour, or with something that moves, is another picture: not called a repeat.
+  assert.ok(!repeats(list, view('q', 'Friends', 'Minji', 'Jihun')));
+});
+
+test('a sweep says in one line which screens repeat another, and of a prototype never counts them as holding', () => {
+  const screen = (name: string, same: string | null, holds: boolean): Sweep['screens'][number] => ({ name, address: `file:///p/prototype.html#${name}`, picture: `/tmp/shots/${name}-phone.png`, error: null, same, holds, findings: [] });
+  const sweep: Sweep = {
+    address: 'file:///p/prototype.html', size: 'phone', scheme: 'light', bar: 'universal', prototype: true, themeBy: 'designer', background: { hex: '#FFFFFF', ...oklabOf('#FFFFFF'), behind: 1, of: 1 }, out: '/tmp/shots', seconds: 3,
+    screens: [screen('HM-01', null, true), screen('HM-02', '(overview)', false), screen('HM-01-long', 'HM-01', false)],
+    holding: 1, findingsAboveMinor: 0, same: [{ screen: 'HM-02', of: '(overview)' }, { screen: 'HM-01-long', of: 'HM-01' }], notHolding: ['HM-02', 'HM-01-long'],
+  };
+  const text = renderSweep(sweep);
+  assert.match(text.split('\n')[0]!, /^swept file:\/\/\/p\/prototype\.html \[phone, light\], measured by the universal bar as a prototype \(default theme's background #FFFFFF \(L 1\.000, C 0\.0000\)\); pictures in \/tmp\/shots$/);
+  assert.match(text, /HM-02 {2}file:\/\/\/p\/prototype\.html#HM-02\n {2}shows what the page shows where it has no screen \(its overview\): not shown alone at this address\n {2}nothing above minor/);
+  assert.match(text, /HM-01-long {2}\S+\n {2}the same picture as HM-01: one of the two is not drawn at its own address\n/);
+  assert.match(renderSweep({ ...sweep, background: null }).split('\n')[0]!, /as a prototype \(default theme's background could not be read: /);
+  assert.match(renderSweep({ ...sweep, themeBy: 'owner', background: null }).split('\n')[0]!, /as a prototype, in a theme its owner chose \(no background is judged\); pictures in /);
+  assert.match(lastLine(text), /^3 screens, 1 holds, 0 findings above minor in all; 2 screens repeat another picture; not holding: HM-02, HM-01-long \(3 s\)$/);
+  // Of any other page the same thing is said and nothing is made of it.
+  const product = renderSweep({ ...sweep, prototype: false, background: null, screens: [screen('a', null, true), screen('b', 'a', true)], holding: 2, same: [{ screen: 'b', of: 'a' }], notHolding: [] });
+  assert.match(product, /; pictures in \/tmp\/shots\n/);
+  assert.match(product, /\n {2}the same picture as a\n {2}nothing above minor/);
+  assert.match(lastLine(product), /^2 screens, 2 hold, 0 findings above minor in all; 1 screen repeats another picture; every screen holds/);
 });
 
 test('a file of screens is read a line each, and a line that is none of the three is refused with its number', () => {

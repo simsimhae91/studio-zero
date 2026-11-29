@@ -511,7 +511,13 @@ test('a new product with screens is planned, drawn and measured first, and the r
   const sweep = prompt('sweep:design');
   assert.match(sweep, /You did not draw it and you take nobody's word for it/);
   // A fresh browser measures the theme written in direction.md. Screen list, size and canonical destination stay fixed.
-  assert.match(sweep, /file:\/\/\$PWD\/\.sz\/design\/prototype\.html\?t=<name>[^\n]+sz-eyes web sweep "\$drawing_url" --from \.sz\/design\/sweep\.txt --size phone --out \.sz\/design\/shots/);
+  assert.match(sweep, /file:\/\/\$PWD\/\.sz\/design\/prototype\.html\?t=<name>[^\n]+sz-eyes web sweep "\$drawing_url" --from \.sz\/design\/sweep\.txt --size phone --out \.sz\/design\/shots --prototype`/);
+  // The sweep says itself which screens are not there. Until 2026-11-29 it counted one as holding, and whoever
+  // measured was told to tell the pictures apart by `shasum`: an overview is not the same picture twice.
+  assert.match(sweep, /A screen the prototype does not have shows the overview, on which nothing is cut off: the sweep says of it that it shows the overview/);
+  assert.match(sweep, /Neither is shown alone at its address and neither holds/);
+  assert.match(sweep, /under "same", every screen the sweep says shows the overview or the same picture as another/);
+  assert.doesNotMatch(sweep, /shasum|counts it as holding/);
   assert.match(sweep, /sz-eyes contract new design --lane M --request "[^"]+" --claim "screens\|[^"]+\|command:[^"]+" --claim "feel\|[^"]+\|owner:\.sz\/design\/prototype\.html"/);
   assert.match(sweep, /`sz-eyes contract freeze design`, with no files/);
   assert.match(sweep, /sz-eyes contract claim design screens --status proven\|refuted --note "<the sweep's summary line>"/);
@@ -526,6 +532,9 @@ test('a new product with screens is planned, drawn and measured first, and the r
 test('a selected theme is measured before approval and is the reference for building and verifying', async () => {
   const waiting = await run({ request: 'r' }, drawing({ plan: needed }));
   assert.match(waiting.result.stopped, /Before recording yes[^\n]+prototype\.html\?t=<name>[^\n]+fresh temporary shots folder/);
+  // The background of a theme the owner chose is theirs: the sweep before their yes judges none.
+  assert.match(waiting.result.stopped, /--out <fresh temporary shots folder> --prototype --theme-by owner`[^\n]+one the sweep says shows the overview, or the same picture as another screen, is not there/);
+  assert.doesNotMatch(waiting.result.stopped, /open duplicate pictures/);
   assert.match(waiting.result.stopped, /If the sweep fails[^\n]+keep the canonical pictures and direction unchanged[^\n]+stop before recording yes/);
   assert.match(waiting.result.stopped, /Only after the whole set holds[^\n]+주인이 고른 테마[^\n]+sz-eyes contract judged design feel/);
   const approved = await run({ request: 'r', design: 'go' }, {
@@ -538,6 +547,10 @@ test('a selected theme is measured before approval and is the reference for buil
     assert.match(prompt, /direction\.md[^\n]+prototype\.html\?t=<name>[^\n]+아직 없음/);
     assert.match(prompt, /canonical (pictures|set) for that address/);
   }
+  // A sweep of the built product is not one of a prototype: what repeats is said and not judged, and whoever verifies makes of it what the drawing says.
+  const verifying = approved.calls.find((call) => call.label === 'verify:m1')!.prompt;
+  assert.match(verifying, /Where the sweep says a built screen is the same picture as another and their drawings differ, the product does not show that screen at its address: name it with the one it repeats/);
+  assert.doesNotMatch(verifying, /--prototype/);
 });
 
 test('a design stage run again takes up what an earlier run left: a whole plan and a board stand, and a drawing begun is gone on with', async () => {
@@ -569,6 +582,25 @@ test('screens the measurement finds wanting are mended by the part, twice at mos
   assert.match(still.result.stopped, /still does not hold after two rounds of mending: 2 of the plan's 3 screen\(s\) do not hold: HM-01 \(12자 닉네임이 잘린다\); RS-01 \(시안에 없는 화면/);
   assert.ok(!still.logs.some((l) => /^DESIGN READY/.test(l)), 'a prototype that does not hold is not called ready');
   assert.equal(still.calls.some((c) => c.label.startsWith('build:')), false);
+});
+
+test('a screen the sweep says is not there does not hold, whatever count came back with it, and whoever mends is told which', async () => {
+  // The count says every screen holds: whoever measured copied a line. What the sweep named still stands.
+  const absent = { screens: 3, hold: 3, findings: [], same: [{ screen: 'RS-01', of: '(overview)' }, { screen: 'HM-01-long', of: 'HM-01' }], summary: '4 screens, 2 hold, 0 findings above minor in all; 2 screens repeat another picture; not holding: RS-01, HM-01-long (5 s)' };
+  const mended = await run({ request: 'x' }, drawing({ plan: needed, sweep: (_c, nth) => (nth === 0 ? absent : holding()), fix: () => ({ changed: 'RS-01을 그렸다' }) }));
+  assert.deepEqual(labels(mended.calls), ['plan', 'screens', 'refs', 'design', 'sweep:design', 'fix:design:1', 'sweep:design']);
+  const fix = mended.calls.find((c) => c.label === 'fix:design:1')!.prompt;
+  assert.match(fix, /- RS-01: shows the overview, as an address the prototype has no screen for does: it is not drawn, or the file opens on this screen and not on an overview\n- HM-01-long: shows the same picture as HM-01: one of the two is not drawn at its own address/);
+  assert.match(fix, /sz-eyes web sweep "\$drawing_url" --from \.sz\/design\/sweep\.txt --size phone --out \.sz\/design\/shots --prototype`/);
+  assert.match(fix, /A screen of the plan that the prototype does not have is drawn now/);
+  assert.deepEqual(mended.result.design.same, []);
+
+  const still = await run({ request: 'x' }, drawing({ plan: needed, sweep: () => absent, fix: () => ({ changed: '' }) }));
+  // The count that came back says every screen holds: it is not said beside the two that do not.
+  assert.match(still.result.stopped, /still does not hold after two rounds of mending: RS-01 \(shows the overview, as an address the prototype has no screen for does[^)]*\); HM-01-long \(shows the same picture as HM-01: one of the two is not drawn at its own address\)\. Nothing is put before the owner/);
+  assert.doesNotMatch(still.result.stopped, /0 of the plan's/);
+  assert.deepEqual(still.result.design.same, absent.same);
+  assert.ok(!still.logs.some((l) => /^DESIGN READY/.test(l)));
 });
 
 test('a prototype the owner has not judged yet: nothing runs, and the run says it waits for them', async () => {

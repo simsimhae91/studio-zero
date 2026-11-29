@@ -137,7 +137,7 @@ A phone app is drawn at 402 by 874 (a current phone's whole screen, and the size
 
 ## 5. Make it pressable
 
-The file opens on an overview: every screen as a sheet, grouped by the plan's sections, the two versions of the key screen first. Any screen opens large and works: the main action goes to the screen the plan's flow names, back goes back, the tabs switch, a sheet opens and closes. Each screen has its id as an address (`prototype.html#HM-01`), and at a phone's width that address shows the screen alone, full width, as the app would be on a phone, so that it can be looked at on a real phone and measured.
+The file opens on an overview: every screen as a sheet, grouped by the plan's sections, the two versions of the key screen first. Any screen opens large and works: the main action goes to the screen the plan's flow names, back goes back, the tabs switch, a sheet opens and closes. Each screen has its id as an address (`prototype.html#HM-01`), and at a phone's width that address shows the screen alone, full width, as the app would be on a phone, so that it can be looked at on a real phone and measured. An address the file has no screen for shows the overview, as no address at all does: that is how whoever measures tells a screen you left out from one that is there (a file that shows its first screen there has that screen taken for one left out).
 
 What is pressed answers at once and settles in 150 to 300ms; on the screen of the product's one thing, one thing is alive at rest where the subject has one (a search that pulses, a figure that ticks). Plain CSS and a few lines of script: no library, no build step, nothing fetched but the font.
 
@@ -148,10 +148,10 @@ when given, otherwise the designer's own. Set `theme` to that theme's URL-encode
 
 ```
 ls .sz/plan/screens | sed -n 's/^[0-9]*-\(.*\)\.md$/#\1/p' > .sz/design/screens.txt     # one "#<id>" a line; add a line for each drawing at its limits
-sz-eyes web sweep "file://$PWD/.sz/design/prototype.html?t=$theme" --from .sz/design/screens.txt --size phone --out .sz/design/shots
+sz-eyes web sweep "file://$PWD/.sz/design/prototype.html?t=$theme" --from .sz/design/screens.txt --size phone --out .sz/design/shots --prototype
 ```
 
-The sweep prints, for each screen, either that it holds or what it found (text cut off, a page that scrolls sideways, something to press under 44px, text that cannot be read), and saves a picture of each. Fix everything it reports in one pass, cause by cause: a name cut off in one row is cut off in every row made from that part, so mend the part. Run it once more. A third run means a part is wrong, not a screen. If the session's command sandbox stops the browser, run that command outside it.
+The sweep prints, for each screen, either that it holds or what it found (text cut off, a page that scrolls sideways, something to press under 44px, text that cannot be read), and saves a picture of each. Told that the file is a prototype, it also says which screens are not shown alone at their address (one that shows the overview is a screen you have not drawn; one that is the same picture as another is a state you have not drawn), and it measures the background of your default theme in a browser given no `?t=`: where that has a hue of its own it says so on one screen, and the mend is in the theme, not on that screen. Whoever measures after you runs the same sweep. Fix everything it reports in one pass, cause by cause: a name cut off in one row is cut off in every row made from that part, so mend the part. Run it once more. A third run means a part is wrong, not a screen. If the session's command sandbox stops the browser, run that command outside it.
 
 Take the key screen's picture in each theme (`…prototype.html?t=<name>#<id>`), saved under its own theme name outside the canonical screen pictures, and read them side by side: is the screen recognisably this product in each (its own object, data or picture on it), and is every text readable?
 

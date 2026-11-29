@@ -43,7 +43,7 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
         open a page in a headless Chrome of its own and say what is on it: the words, what can be pressed, what it
         logged, and what was measured (text that can be read, controls that can be pressed, nothing cut off)
 
-  sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--house] [--json]
+  sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--house] [--prototype [--theme-by owner]] [--json]
         measure many screens in one browser, each as web look measures it, and say all that was found at once: for
         each screen in the order given, "nothing above minor" or its findings above minor, and its picture kept as
         <out>/<name>-<size>.png (a new folder under the system's temporary folder unless --out is given); then how
@@ -51,7 +51,14 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
         --path <path> is that path on the address's origin; --from reads one screen a line (#<id>, /<path> or a
         full address). --wait <ms> waits that much more on each screen. A screen that cannot be opened does not
         hold, and the sweep goes on. Exits 1 when a screen does not hold. For every screen of a prototype or a
-        product in one go, each at its limits, before saying that no screen is cut off
+        product in one go, each at its limits, before saying that no screen is cut off. A screen whose picture
+        and words are another's is said to repeat it. --prototype is for a prototype of the design stage (a file
+        that opens on an overview, shows each screen alone at its hash, and takes a theme by ?t=<name>): there a
+        screen that shows the overview, or repeats another screen, is not shown alone at its address and does not
+        hold (the overview itself is measured as the address with no hash); and the background behind most screens in the default theme (the address without ?t=) is measured
+        and must be white or a neutral grey (OKLab chroma under 0.005), or dark. A theme chosen by ?t= is not
+        judged: a tint is the owner's to press. --theme-by owner says the sweep is of a theme the owner chose,
+        before their yes: then no background is measured at all
 
   sz-eyes web do <url> --step "<step>"... [--size ...] [--out <folder>] [--name <n>] [--clock] [--json]
         do things on a page as a person would and keep a picture of what each led to. Steps: tap:<words>,
@@ -635,14 +642,17 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (area === 'web' && command === 'sweep') {
-    const a = parse(rest, ['--dark', '--house', '--json']);
+    const a = parse(rest, ['--dark', '--house', '--json', '--prototype']);
     const address = a.words[0];
-    const usage = 'sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>]';
+    const usage = 'sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--prototype [--theme-by owner]]';
     if (!address || !/^(https?|file):\/\//i.test(address)) throw new EyesError(`which page: ${usage}. The address is http… or file://…`);
     const size = (a.one('--size') ?? 'phone') as Size;
     if (!(size in SIZES)) throw new EyesError(`--size is one of ${Object.keys(SIZES).join(', ')}`);
     const waitMs = Number(a.one('--wait') ?? 0);
     if (!Number.isFinite(waitMs) || waitMs < 0) throw new EyesError('--wait <ms>: milliseconds more to wait on each screen (500, 2000)');
+    const themeBy = a.one('--theme-by');
+    if (themeBy !== undefined && themeBy !== 'owner' && themeBy !== 'designer') throw new EyesError('--theme-by is owner or designer: owner for a prototype swept in a theme its owner chose (no background is judged), designer for one swept in the theme it was drawn in');
+    if (themeBy !== undefined && !a.has('--prototype')) throw new EyesError('--theme-by goes with --prototype: only of a prototype is a background judged at all');
     let screens: Screen[];
     try {
       // Read from the words as given, not from the flags: the order across --hash, --path and --from is the order measured.
@@ -651,7 +661,7 @@ async function main(argv: string[]): Promise<number> {
       throw new EyesError(err instanceof Error ? err.message : String(err));
     }
     if (screens.length === 0) throw new EyesError(`which screens: ${usage}`);
-    const swept = await sweepWeb(address, screens, { size, dark: a.has('--dark'), house: a.has('--house'), waitMs, ...(a.one('--out') ? { out: resolve(a.one('--out')!) } : {}) });
+    const swept = await sweepWeb(address, screens, { size, dark: a.has('--dark'), house: a.has('--house'), prototype: a.has('--prototype'), ...(themeBy ? { themeBy } : {}), waitMs, ...(a.one('--out') ? { out: resolve(a.one('--out')!) } : {}) });
     out(a.has('--json') ? JSON.stringify(swept, null, 2) : renderSweep(swept));
     return swept.notHolding.length > 0 ? 1 : 0;
   }

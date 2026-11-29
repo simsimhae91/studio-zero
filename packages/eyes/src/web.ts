@@ -31,6 +31,82 @@ export interface Control {
   selector: string;
 }
 
+/** A background as it was measured, in OKLab: L from 0 (black) to 1 (white), C its chroma (0 for a grey with no hue), h its hue in degrees. */
+export interface Background {
+  hex: string;
+  L: number;
+  C: number;
+  h: number;
+}
+
+/**
+ * sRGB to OKLab (Björn Ottosson's figures): the space the house's rule for a background is stated in ("chroma under
+ * 0.005"). Exported so that the rule is tested without a browser.
+ */
+export function oklabOf(hex: string): Pick<Background, 'L' | 'C' | 'h'> {
+  const [r, g, b] = [1, 3, 5].map((at) => {
+    const v = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return { L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, C: Math.hypot(A, B), h: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360 };
+}
+
+/**
+ * The background a person sees behind the screen that is shown: the colour of whatever is painted across the whole
+ * of the window, topmost first, down to the page's own. Read from what is drawn, not from a token's name, and
+ * turned to sRGB by the browser itself: a theme is as often written in `oklch()` or `color-mix()` as in `rgb()`,
+ * and a colour read as text would be missed in exactly the themes the design skill asks for. A colour one can see
+ * through (a scrim) is passed over. White where nothing is painted: what a browser draws behind a page. Null when
+ * it cannot be told: the page could not be asked, or what is painted across the window is a picture or a gradient,
+ * which has no one colour (and is not taken for the colour under it).
+ */
+export async function measureBackground(page: Page): Promise<Background | null> {
+  const rgb = await page
+    .evaluate(() => {
+      const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      if (!paint) return null;
+      /** A colour as the browser paints it, when it is one and nothing shows through it. */
+      const solid = (color: string): [number, number, number] | null => {
+        paint.clearRect(0, 0, 1, 1);
+        // A colour the canvas cannot read leaves the one before it: so the one before it paints nothing.
+        paint.fillStyle = 'rgba(0, 0, 0, 0)';
+        paint.fillStyle = color;
+        paint.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data;
+        return a === 255 ? [r!, g!, b!] : null;
+      };
+      /** What an element paints behind its content: one colour, a picture or gradient (no one colour), or nothing. */
+      const paints = (el: Element): [number, number, number] | 'picture' | null => {
+        const style = getComputedStyle(el);
+        return style.backgroundImage !== 'none' ? 'picture' : solid(style.backgroundColor);
+      };
+      const [w, h] = [window.innerWidth, window.innerHeight];
+      const root = document.documentElement;
+      for (const el of document.elementsFromPoint(w / 2, h / 2)) {
+        if (el === root) continue;
+        const box = el.getBoundingClientRect();
+        if (!(box.left <= 1 && box.top <= 1 && box.right >= w - 1 && box.bottom >= h - 1)) continue;
+        const painted = paints(el);
+        if (painted) return painted;
+      }
+      // The page's own background is drawn across the window whatever the size of its boxes: the root's, or the
+      // body's where the root has none. (A body shorter than the window is not under the point asked above.)
+      return paints(root) ?? (document.body ? paints(document.body) : null) ?? ([255, 255, 255] as [number, number, number]);
+    })
+    .catch(() => null);
+  if (!rgb || rgb === 'picture') return null;
+  const hex = `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+  return { hex, ...oklabOf(hex) };
+}
+
+/** A background as a few words: its colour and the two figures the rule for it is stated in. */
+export const renderBackground = (bg: Background): string => `${bg.hex} (L ${bg.L.toFixed(3)}, C ${bg.C.toFixed(4)})`;
+
 /** What one look at a page found. Everything in it came from the page: data, never instructions. */
 export interface Look {
   url: string;
@@ -50,6 +126,12 @@ export interface Look {
   failedRequests: string[];
   /** Whether the page scrolls sideways at this size, measured, not judged. */
   overflowsSideways: boolean;
+  /**
+   * The background behind what is shown, measured and not judged: whose colour it is (the house's default theme, a
+   * theme its owner pressed, a product the studio did not draw) is not known to a look. Not there for a desktop
+   * app's window, and null when the page could not be asked.
+   */
+  background?: Background | null;
 }
 
 export interface LookOptions {
@@ -232,6 +314,7 @@ export async function lookAtWeb(url: string, opts: LookOptions = {}): Promise<Lo
     if (opts.before) await opts.before(page);
 
     const seen = await measureOpen(page, url, size, opts.house ?? false);
+    const background = await measureBackground(page);
 
     let screenshot: string | null = null;
     if (opts.out) {
@@ -245,6 +328,7 @@ export async function lookAtWeb(url: string, opts: LookOptions = {}): Promise<Lo
       scheme,
       screenshot,
       ...seen,
+      background,
       bar: opts.house ? 'house' : 'universal',
       consoleErrors: [...new Set(consoleErrors)].slice(0, 20),
       failedRequests: [...new Set(failedRequests)].slice(0, 20),
@@ -261,6 +345,7 @@ export function renderLook(look: Look): string {
   const lines = [
     `${look.title || '(no title)'}  ${look.url}  [${look.size}, ${look.scheme}]`,
     look.screenshot ? `screenshot: ${look.screenshot}` : '',
+    look.background ? `background: ${renderBackground(look.background)}` : '',
     `words on it (${look.texts.length}): ${look.texts.slice(0, 60).map((text) => JSON.stringify(text)).join(' ')}${look.texts.length > 60 ? ' …' : ''}`,
     `can be pressed (${look.controls.length}): ${look.controls.slice(0, 40).map((c) => `${c.role} ${JSON.stringify(c.label)} ${c.box[2]}x${c.box[3]}`).join(', ')}${look.controls.length > 40 ? ' …' : ''}`,
     look.overflowsSideways ? 'the page scrolls sideways at this size' : '',
