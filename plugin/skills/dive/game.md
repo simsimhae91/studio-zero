@@ -16,13 +16,19 @@ Show the lenses and these two lines in the first round, beside the directions.
 
 ## Directions
 
-Each direction of the first round is a game: its verb (what the player does with their hands), its first 30 seconds as beats, one existing game it is near, and which lenses it aims at and which it lets go. Show the directions against the lenses as a table:
+Each direction of the first round is a game: its verb (what the player does with their hands), its first 30 seconds as beats, one existing game it is near and the one thing it does differently from that game, and which lenses it aims at and which it lets go. A direction that is that game again, with another skin, is not one. Show the directions against the lenses as a table:
 
 ```
             렌즈1 짧은 한 판  렌즈2 친구와  렌즈3 …
 방향 A         ●               –
 방향 B         ●               ●
 ```
+
+With no report there are no lenses and no table, and a list of the kinds of game that sell is not brought in its place: such a list is a reading of games that sold, with none that failed beside them. The `lens` line is then asked as what those lists are about, the one thing a player would show somebody else: a picture, a sentence that says the game, a loop they cannot put down, an accident that makes people laugh. The owner's answer settles it.
+
+## What can be shown here, said beside a direction
+
+What an agent is thought unable to build is not a reason to drop a direction or to rank it lower: that changes with the tools, and it is the owner's game. What is said beside a direction, as a fact with its day, is what could not be **shown** on this machine the last time it was tried, so that they choose knowing it. A web game is shown whole, with its time held. On 2026-11-24 a first-person game in an engine, four players on this Mac's own network, was built and shown in a day; play between two machines, a store, a real microphone and a controller in a hand were not shown. Where a direction's depth comes from things that change each other, a bot can play it ten thousand times before a person does, and its balance is shown by a command (`sz:game`); a game that lives on the player's hand or on other people is judged by people only.
 
 ## The world, read in the background
 
@@ -34,9 +40,12 @@ For each reference game the owner warms to, start one agent in the background (t
 - `core`: the verb and the fun in one sentence each ("카드를 내려놓는다. 마지막 한 장으로 판이 뒤집히는 맛").
 - `loop`: proposed as beats (30초: …, 5분: …, 한 시간: …) for them to correct.
 - `stakes`: how a run is won and lost and how long one takes, as a choice with numbers.
-- `depth`: what is still new at hour one hundred. A choice between kinds (new cards, new places, other players, their own records).
+- `depth`: what is still new at hour one hundred. A choice between kinds, each with what it asks for: things that change each other (cards, relics, units: builds a player finds, and the amount of them to make), places and events somebody writes (each one a piece to make), the player's own hand and records (shown only by playing), other players (servers, and people on the other side).
 - `moment` and `now` are about the player: when they play and what they play now. Ask the owner about their own last time playing something like it: what, where, how long, why they stopped.
+- `feel`: a game they name says what they want to feel. Ask which one thing of it (its speed, its luck shown on one screen, its wait that pays off): that is what is carried, never its machine.
 
-Building the game after the dive is `sz:game` and `sz:work`.
+One of the brief's signature moments is the three seconds: ask the owner which moment of play they would record to show a friend, with no words on it.
+
+Planning and building the game after the dive are `sz:game` (its `design.md` says what the plan of a game holds, cut from this brief) and `sz:work`.
 
 In the brief, `## 코어 동사` gives just the verb and the feel, leaving the input open. `## sz:game 연결` names the fields `window.__game.state()` must expose for a check to show that the loop works.

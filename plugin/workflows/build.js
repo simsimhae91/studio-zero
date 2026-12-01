@@ -61,8 +61,22 @@ let SIMS = 1
 // How many whole gigabytes are free on the disk the project is on, as whoever planned, or closed the milestone
 // before, read it from the eyes. Not known until one of them says, and then nothing is judged by it.
 let ROOM = null
+// Whether the product is a game and where it is played, as whoever planned found: every worker after that is told
+// so. A game is planned from its rules, built so that it can be played without a screen, and looked at at the size
+// it is played at. (2026-12-01: an owner asked for an auto-battler for a computer with skill that grows, luck
+// beyond it and growth that shows, and it went through the stage that draws an app's screens. Its plan was a frame
+// and four screens holding one rule, three units, three fixed days and one step of growth beside its story; its
+// scene was drawn for a phone as well; and what its owner answered was about the scene each time: "스프라이트 너무 작음", "시안이 너무 구려",
+// "이건 그냥 카피잖아..". That day they wrote down what they hold a game to: `design.md` of the sz:game skill.)
+const GAMES = ['desktop', 'phone']
+let GAME = null
+let GAME_TOLD = ''
 const learn = (plan) => {
   if (!HOST_SANDBOX && plan.sandboxed === true) SAND = IN_SANDBOX
+  if (GAMES.includes(plan.game)) {
+    GAME = plan.game
+    GAME_TOLD = ` This product is a game, played on ${GAME === 'desktop' ? 'a computer: wherever you are told to look or measure at phone size, look and measure at the size it is played at (`--size desktop`)' : 'a phone'}. Load the \`sz:game\` skill: it says how a game is built so that its rules and its balance can be shown, and \`design.md\` beside it says what the plan of a game holds (\`.sz/plan/game.md\`) and who shows each part of it.`
+  }
   if (Number.isInteger(plan.simulators) && plan.simulators > 0) SIMS = plan.simulators
   if (typeof plan.room === 'number' && plan.room >= 0) ROOM = plan.room
 }
@@ -227,6 +241,7 @@ const PLAN = {
     eyesDown: { type: 'string', maxLength: 600, description: 'only when `sz-eyes` itself does not run on this machine (the shell does not find it, or it ends at once saying its copy has no dependencies or a module is missing): what it printed, as it stands. The run then starts nothing' },
     simulators: { type: 'integer', description: 'only for a product with a part on a phone: the number on the first line of what `sz-eyes ios room` printed (how many simulators this machine holds at once)' },
     room: { type: 'number', description: 'the number on the first line of what `sz-eyes room` printed: whole gigabytes free on the disk the project is on' },
+    game: { type: 'string', enum: ['desktop', 'phone'], description: 'only when the product is a game: where it is played. "desktop" for a game played on a computer (a download, a game in a browser at a desk), "phone" for one played on a phone. Where `.sz/plan/frame.md` is there, what its line 플레이 says. Leave it out for anything that is not a game' },
     design: { type: 'string', enum: ['none', 'needed', 'waiting', 'again', 'approved'], description: 'where the design of a new product with screens stands, as the top of your instructions says how to find out; "none" for anything else' },
     said: { type: 'string', description: 'only when design is "again": what the owner said about the prototype, in their words, as the claim feel of contract design records them' },
     decided: { type: 'array', items: { type: 'string' }, description: 'what the request and the answers left open and how you decided it' },
@@ -396,7 +411,7 @@ const OWNER_ANSWERS = asked === 'owner' ? `What the owner answered when asked be
 // shown afterwards, a product was called "an old flash game"; drawn first by one designer from a plan, as one
 // clickable prototype, the same request read as an app, and the owner chose that way.) Where the design stands
 // is found out first, so that a run that only draws, or only waits, costs a minute of planning and not a pass.
-const DESIGN_CHECK = `Before anything else, find out where this product's design stands: it decides whether you plan at all in this run, and finding out takes a minute. First run \`sz-eyes sandbox\` once, as an ordinary command (do not ask for it to run outside any sandbox), and return under "sandboxed" whether it answered "sandboxed": everyone who works after you is told what it said. Run \`sz-eyes room\` as well and return the number on its first line under "room": the gigabytes free on the disk this project is on, by which the run judges whether a milestone fits before it builds one. If \`sz-eyes\` itself does not run (the shell does not find it, or it ends at once saying that its copy has no dependencies or that a module is missing), nothing here can be measured or shown, so nothing is to be planned, drawn or built: return at once what it printed under "eyesDown", with mode "new", what was asked in a sentence as "summary", and no milestones. Do not run another copy of it from elsewhere on the machine in its place, and write nothing. For a product with a part on a phone, run \`sz-eyes ios room\` as well and return the number on its first line under "simulators": how many simulators this machine holds at once, which is how many verifiers may each have one. Then run \`ls .sz .sz/design\` and \`sz-eyes contract show design\`, and return under "design" the first of these that is so:
+const DESIGN_CHECK = `Before anything else, find out where this product's design stands: it decides whether you plan at all in this run, and finding out takes a minute. First run \`sz-eyes sandbox\` once, as an ordinary command (do not ask for it to run outside any sandbox), and return under "sandboxed" whether it answered "sandboxed": everyone who works after you is told what it said. Run \`sz-eyes room\` as well and return the number on its first line under "room": the gigabytes free on the disk this project is on, by which the run judges whether a milestone fits before it builds one. If \`sz-eyes\` itself does not run (the shell does not find it, or it ends at once saying that its copy has no dependencies or that a module is missing), nothing here can be measured or shown, so nothing is to be planned, drawn or built: return at once what it printed under "eyesDown", with mode "new", what was asked in a sentence as "summary", and no milestones. Do not run another copy of it from elsewhere on the machine in its place, and write nothing. For a product with a part on a phone, run \`sz-eyes ios room\` as well and return the number on its first line under "simulators": how many simulators this machine holds at once, which is how many verifiers may each have one. If what was asked for is a game, return under "game" where it is played ("desktop" for a computer, "phone"), whichever of the cases below holds: where \`.sz/plan/frame.md\` is there, as its line 플레이 says; otherwise from the request, the answers and the map. Everyone who works after you is told. Then run \`ls .sz .sz/design\` and \`sz-eyes contract show design\`, and return under "design" the first of these that is so:
 - "none": what was asked has no screen a person looks at (a command, a library, a service with no screen of its own); or \`.sz/spec.md\` is there, so the product has been worked on before (unless its first pass has not closed and contract \`design\` marks its claim **feel** [증명됨]: then "approved", and that first pass is still built to the drawing). Go on below as if this paragraph were not here.
 - "again": contract \`design\` marks its claim **feel** [반증됨]: the owner looked at the prototype and said no. Return their words, as the claim's note gives them, under "said", and return at once, as for "needed".
 - "approved": it marks **feel** [증명됨]: the owner said yes. Plan the first pass below, from the screens as planned and drawn.
@@ -417,7 +432,7 @@ This run was started with design "go": the owner said to go on from the measured
 const DRAWN_PLAN = `
 - When the design is "approved": the screens are planned (\`.sz/plan/frame.md\` and one file a screen under \`.sz/plan/screens/\`) and drawn (\`.sz/design/prototype.html\`; \`.sz/design/direction.md\` ends with what the builder needs: tokens, parts, each screen's parts and address), and the owner has ${designGo ? 'said to go on from the drawing without judging it first' : 'said yes to the drawing'}. The spec is cut from them and does not decide again what they decided: its areas are the frame's sections, its limits the frame's rules and numbers. Among the first pass's claims: every screen of the plan built as drawn, one claim shown by a look (each built screen beside its picture under \`.sz/design/shots/\`: the same content in the same order, made of the same parts, in the same tokens), worded with its one exception, "except where another claim of this contract requires otherwise": said of every screen and nothing more, it cannot be true beside a claim that asks for what the drawing does not have (the words of a form the law gives, a figure its source gives); and the claim about every screen at its limits, as below. What is real starts from the frame's sections 2 and 10, the list the owner saw at the drawing: look again at each (a key may be at hand since).`
 const planIt = (stage) => agent(
-  `${stage === 'after' ? '' : DESIGN_CHECK}You are planning a product (or a large change to one) that will then be built milestone by milestone with nobody watching. ${GROUND}${SAND} ${TOOLS}${stage === 'after' ? AFTER : ''}
+  `${stage === 'after' ? '' : DESIGN_CHECK}You are planning a product (or a large change to one) that will then be built milestone by milestone with nobody watching. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}${stage === 'after' ? AFTER : ''}
 
 The owner's request:
 ${request}
@@ -447,6 +462,7 @@ What holds for every milestone, this one and those planned later:
 - **What is real.** ${REAL} Return under each milestone's "notReal" what it leaves not real yet, an entry each (empty when all of it is real), with "onPath" and "named" marked. Before any builder starts, the workflow looks for the words under "said" in the request and the answers; where they are not there, it builds nothing and asks the owner for what is needed. Each entry says so in one plain line on its screen, and the spec names it. The claim of the one thing is worded on real input and real data (the photograph a person takes, the prices as published), not on examples; where the owner allowed a part of its path to be an example for now, the claim names that part as the example it is and is worded on real input and data for the rest.
 - If the owner had a case made for this service (\`sz-eyes worth show\` lists one: who it is for, what they use instead, the rows of the whole job), the spec is cut from it: the product is for the person and the moment of its \`who\` line; the first pass carries the row of kind \`edge\` furthest, and the first milestone after it delivers that row whole; the rows of kind \`stake\` (what two or more of the things people already use have in common) are all in a milestone or named in the spec as deliberately not built, with the reason; rows of kind \`more\` wait. Name in each milestone the rows it covers, by their ids. If there is no case, plan without one: making a case is done only when the owner asks for it.
 - If there was a dive, ${BRIEF} Cut the spec from those pages. Keep the north star in the brief. From \`idea.md\`: the person and the moment, the one thing, the first minute, why a person comes back, what is not built, the feel. A line the idea left open ("비워 둔 것") is decided in the spec and marked as decided there, unless the brief reserved it for the builder. From \`brief.md\`: what it lists under 채울 것 becomes the spec's areas, its one thing, its own line for each signature moment and its constraints. What it lists under 비워 둘 것 is written into the spec as "빌더가 정한다" with the constraint the brief gave it, and no claim fixes it. A signature moment is one claim of the first pass, shown by a look or a flow that shows its effect ("돌리면 숨은 것이 드러난다"); no claim fixes the mechanism ("R키로 돌린다").
+- **A game** is planned from its rules. Load \`sz:game\` and read \`design.md\` beside it whole. The plan of the game is \`.sz/plan/game.md\`: for a new game it was written with the screens, before this plan; where the product is a game and the page is not there (a game begun before the page was asked for, a new system asked of one), write it first as \`design.md\` says, or that system's part of it, and run \`sz-eyes game page\` until it says the page is whole. The spec is cut from the page and does not decide again what it decided. The first pass holds every state from the title to the end of a run and back, every system of the page, its feedback, what stays after a run, the command that plays a thousand runs without a screen (\`sim\`), and enough content that each build the page names can be completed in a run. The page's full counts are depth: a build a milestone, listed under "later", which can go side by side because an item is an entry of its own. The claims of the first pass are cut from the page as its table "From the page to the contract" says, each with the page's figure in its words: a rule by a flow with the game's time held; that a run is played from start to end and begun again, by a flow; what each build and a player of plain numbers can do, and that anything pressed passes the first encounter, by the \`sim\` command; what the pool holds and the share of it that only raises a number, by a test that reads the tables; what stays after a run, by a flow that loads the page again; the feedback, by a flow with the time held and a test that the same seed ends the same with it switched off. Whether the three seconds read to a stranger, whether the loop is worth another run and how it feels in the hand are the owner's (owner), on three pictures of a seeded run and the address to play it. No claim says the game is fun or fair on the figures of a bot. A game played on a computer is looked at and measured at the size it is played at (\`sz-eyes web look\`, \`web do\` and \`web sweep\` take \`--size desktop\`): wherever this plan says phone size, its claims say that size, and it is not also planned for a phone unless the owner asked for one.
 - An app for the phone made with a toolkit that also runs in a browser (Expo and React Native do): it is built so that the same app runs in a browser, and until the last pass it is shown there, at phone size, where a look takes seconds. What only a phone has (what the app keeps when it is closed and opened again, coming back from another app after signing in, the camera, health data, notifications, the keyboard over a button) gets a plain fallback in the browser, and is named in the line "on the phone" under "later": that milestone makes the native build and shows those things, and the main path once, on a simulator. (A first native build took four hours before one screen was seen, and most of what it found was its own toolchain.) Only when the toolkit cannot run in a browser does the first pass begin with the empty app running on a simulator, before any screen of the product is written.
 - Every milestone leaves the product working. A later milestone never depends on something a milestone before it left broken.
 - **The order.** A line is the default: each milestone after the one before it, and you leave "after" out. Put milestones side by side (give them the same "after") only when every one of these is true of each of them: it does not change the shape of what is stored and does not touch accounts or who may do what (such a milestone is "alone": true and has nothing beside it); it adds screens, routes and modules of its own, and where it changes a file the others also change, it adds to a list there (a route table, a menu, an export) and does not rewrite the same lines; none of its claims needs what another of the group builds. Say under "touches" what each of them changes. The first milestone always has nothing beside it. Three side by side at most. When in doubt, a line: milestones built side by side are each proven in a folder of their own, and are shown again together only after they are brought into one, which costs a look each time and a repair when the guess was wrong.
@@ -484,7 +500,24 @@ const THEME_ADDRESS = 'Read the theme line in `.sz/design/direction.md`. For the
 // left out as holding, and whoever measured was told to compare the pictures by `shasum`: an overview with anything
 // on it that moves is not the same picture twice, and was so on 19 of the 25 prototypes it was tried on.)
 const SWEEP = 'sz-eyes web sweep "$drawing_url" --from .sz/design/sweep.txt --size phone --out .sz/design/shots --prototype'
+// A game's prototype is measured at the size the game is played at, and no background is asked of it: its scene
+// is painted by the game (`--theme-by game`), and it has no theme for anyone to choose.
+const sweepLine = () => (GAME ? `sz-eyes web sweep "$drawing_url" --from .sz/design/sweep.txt --size ${GAME} --out .sz/design/shots --prototype --theme-by game` : SWEEP)
+const drawingAddress = () => (GAME ? 'A game has no theme to choose: the drawing is at `file://$PWD/.sz/design/prototype.html`, with a screen’s hash after it.' : THEME_ADDRESS)
+const measuredAt = () => (GAME ? `the size the game is played at (${GAME})` : 'phone size')
+// What the three who plan, look and draw are told when the product is a game, and whoever measures after them.
+const GAME_PLANNED = ' The product is a game: the section "A game" of `handoff.md` comes before everything else in it. Write `.sz/plan/game.md` first, as `design.md` of the `sz:game` skill says, and run `sz-eyes game page` until it says the page is whole; then the frame, then the screens, the play scene first.'
+const GAME_BOARD = 'The product is a game: the board is of games, as the section "A game" of `sz:design` says (their scenes on their store pages and films, what is taken as a principle and what is not taken). The plan of a game is written before its frame, so the frame comes later than an app’s: give it forty minutes, not twenty, before you write the board without it.'
+const GAME_DRAWN = 'The product is a game: the section "A game" of `sz:design` says what differs. Read `.sz/plan/game.md` as soon as it is there (it is written before the frame). What the owner decides on is the play scene, played: one whole loop on the page’s real rules, in the look the game will have, at the size it is played at. The frame comes later than an app’s, after that page: give the frame and the board forty minutes, not twenty, before you return saying which never came.'
+// A prototype of a game that looks finished and cannot be played shows its owner nothing about the game: whoever
+// measures plays one loop with the time held, and what does not play is a finding like a screen that is cut off.
+const gamePlayed = () => `
+4. The product is a game, and its prototype is played, not only looked at. Run \`sz-eyes game page\`: a plan that is not whole is a finding on the play scene, with what the command printed. Then play one loop with its time held, from the play scene's address (the first screen of the plan). That scene's file under \`.sz/plan/screens/\` names the first decision and what the loop must have changed: \`sz-eyes web do "<that address>" --size ${GAME} --clock --step "read:seeded=window.__game.seed(1)" --step "read:start=window.__game.state()" --step "<the first decision: a tap: on its words, or a press: of its key>" --step "run:3000" --step "read:after=window.__game.state()" --step "expect:<what the file says the loop must have changed, read from window.__game.state()>" --json\`. Where the file names no such change, walk it a second time from the same seed without the decision and compare the two states at the end: a clock that ticks is not a loop that was played. Where \`window.__game\` does not answer, the \`expect:\` fails, or the decision changed nothing, the prototype cannot be played: return that as a finding on the play scene, with what you did and what each state said.`
 const WAITS = `the prototype waits for the owner: nothing is built until they have seen it and said. Open .sz/design/prototype.html for them (at a phone's width each screen is shown alone at prototype.html#<id>; the pictures are in .sz/design/shots/). If they approve a theme, take its name from the address they share or the choice they name. Before recording yes, measure that theme in a fresh browser: \`sz-eyes web sweep "file://$PWD/.sz/design/prototype.html?t=<name>" --from .sz/design/sweep.txt --size phone --out <fresh temporary shots folder> --prototype --theme-by owner\` (URL-encode the name; \`--theme-by owner\` because the background of a theme they chose is theirs, and none is judged). Check that every screen and limit state is there and holds: one the sweep says shows the overview, or the same picture as another screen, is not there. If the sweep fails or a picture is missing, keep the canonical pictures and direction unchanged, report which screen failed, and stop before recording yes or starting the build. Only after the whole set holds, replace .sz/design/shots/ with the complete set and write “주인이 고른 테마: <name> — <file:///…/prototype.html?t=<name>>” in .sz/design/direction.md. If interrupted, finish both from the same successful sweep before recording yes. If no theme was chosen, keep the designer's measured theme and its 아직 없음 line. Record only what they say, in their words: sz-eyes contract judged design feel --verdict yes|no --said "<their words>". Their verdict is theirs: nobody gives it for them. Then run this workflow again: on yes it plans the first pass and builds it to the drawing, on no it draws again what they said.`
+// A game's prototype is played by its owner, and it has no theme to pick: what waits for them is the play scene and
+// the one page its rules are on. What they say of the rules costs a redraw now and a rebuild later.
+const WAITS_GAME = `the prototype waits for the owner: nothing is built until they have played it and said. Open .sz/design/prototype.html for them: its first screen is the play scene, where one loop runs on the game's real rules (a picture of each screen is in .sz/design/shots/). The plan of the game is one page, .sz/plan/game.md: tell them in a few lines what it says the player decides, where the depth comes from and how much is to be made, so that they can strike a line before it is built. Record only what they say, in their words: sz-eyes contract judged design feel --verdict yes|no --said "<their words>". Their verdict is theirs: nobody gives it for them. Then run this workflow again: on yes it plans the first pass and builds it to the drawing and the page, on no it draws again what they said.`
+const waits = () => (GAME ? WAITS_GAME : WAITS)
 const PLANNED = { type: 'object', properties: { screens: { type: 'array', items: { type: 'string' }, description: 'the screen ids, in the order of their files' }, decided: { type: 'array', items: { type: 'string' }, description: 'what the request and the answers left open and how you decided it' }, notReal: { ...NOT_REAL, description: 'section 10 of the frame, an entry each, and what the one thing needs and is not at hand (section 2) as entries on its path' }, problem: { type: 'string', description: 'empty unless the screens could not be planned: then why' } }, required: ['screens', 'notReal'] }
 const BOARD = { type: 'object', properties: { primary: { type: 'string', description: 'the primary reference: the product, and what of its way this product follows' }, kinds: { type: 'array', items: { type: 'string' } }, problem: { type: 'string', description: 'empty unless the board has a gap: no reference tool and nothing in the library for a kind' }, tools: { type: 'string', description: 'which reference tools answered a search for this board: "mobbin", "refero", both, or "library only" when neither did; empty when an earlier board was taken up' } }, required: ['primary'] }
 const DRAWN = {
@@ -526,7 +559,7 @@ const redTeam = async (at, m, built, run = agent, where = null, again = null) =>
   const planning = at === 'plan'
   const narrow = !planning && Array.isArray(again) && again.length > 0
   const prompt = planning
-    ? `You review a plan before anything is built from it, and you did not write it. ${SAND} Start no other agent.
+    ? `You review a plan before anything is built from it, and you did not write it. ${SAND}${GAME_TOLD} Start no other agent.
 
 The owner's request:
 ${request}
@@ -550,7 +583,7 @@ Change no file, write no code, and record no verdict: a claim is the verifier's 
 fatal = if this is true the plan cannot be built as it stands.`
     : narrow
     ? `You reviewed a built milestone in a new conversation and found faults that no claim covers. It has been mended
-since by someone you do not see. ${SAND}${beside} Start no other agent.
+since by someone you do not see. ${SAND}${GAME_TOLD}${beside} Start no other agent.
 
 The product starts like this: ${built.launch}. Its contract: \`sz-eyes contract show ${built.contractId}\`.
 
@@ -564,7 +597,7 @@ check: its \`where\` and what you saw. Each that no longer holds goes under "hel
 nothing new: a fault nobody has found yet is not this look's. Change no file, record no verdict, and file nothing in
 the backlog: what still holds is there already.
 fatal = this cannot stand as it is.`
-    : `You review a built milestone before it is closed, and you did not build it. ${SAND}${beside}
+    : `You review a built milestone before it is closed, and you did not build it. ${SAND}${GAME_TOLD}${beside}
 
 The product starts like this: ${built.launch}. Its contract: \`sz-eyes contract show ${built.contractId}\`. Read its
 recorded verdicts and the evidence files they name under \`.sz/evidence/${built.contractId}/\`. The closer writes report.html after your review.
@@ -623,17 +656,17 @@ const askAtDrawing = () => {
 // again: the owner said no, and the contract `design` is there to record on; its claim feel goes back to them.
 const sweepDesign = (again) =>
   agent(
-    `Measure the prototype of a new product's screens before its owner sees it. You did not draw it and you take nobody's word for it. ${DESIGN_GROUND}${SAND}
+    `Measure the prototype of a new product's screens before its owner sees it. You did not draw it and you take nobody's word for it. ${DESIGN_GROUND}${SAND}${GAME_TOLD}
 
 1. List the plan's screens yourself, from its files and not from the designer's list (a screen left out of the prototype is one of the things you look for): \`ls .sz/plan/screens | sed -n 's/^[0-9]*-\\(.*\\)\\.md$/#\\1/p' > .sz/design/sweep.txt\`. Then add the lines of the drawings at their limits that \`.sz/design/screens.txt\` has beyond those.
-2. ${THEME_ADDRESS} Set drawing_url to that address in the shell running \`${SWEEP}\`. It opens one browser, measures every screen in it, prints for each what it found and then a summary line, and keeps a picture of each.
-3. The sweep was told this is a prototype (\`--prototype\`), so it tells the screens apart itself. A screen the prototype does not have shows the overview, on which nothing is cut off: the sweep says of it that it shows the overview. A drawing whose address shows another screen (a state nobody drew shows the screen it is a state of) is said to be the same picture as that screen: one of the two is not drawn. Neither is shown alone at its address and neither holds: the overview is never a screen of the plan. The sweep also measures the background of the default theme and, where that has a hue of its own, says so once, on one screen: a fault of the theme, to be returned with that screen like any other finding.
-4. ${
+2. ${drawingAddress()} Set drawing_url to that address in the shell running \`${sweepLine()}\`. It opens one browser, measures every screen in it, prints for each what it found and then a summary line, and keeps a picture of each.
+3. The sweep was told this is a prototype (\`--prototype\`), so it tells the screens apart itself. A screen the prototype does not have shows the overview, on which nothing is cut off: the sweep says of it that it shows the overview. A drawing whose address shows another screen (a state nobody drew shows the screen it is a state of) is said to be the same picture as that screen: one of the two is not drawn. Neither is shown alone at its address and neither holds: the overview is never a screen of the plan. ${GAME ? 'Told that the prototype is of a game, it measures no background: a game’s scene is its own.' : 'The sweep also measures the background of the default theme and, where that has a hue of its own, says so once, on one screen: a fault of the theme, to be returned with that screen like any other finding.'}
+${GAME ? gamePlayed().trim() + '\n5' : '4'}. ${
       again
-        ? `Contract \`design\` is there: record on it. \`sz-eyes contract claim design screens --status proven|refuted --note "<the sweep's summary line>"\`: proven only when every screen of the plan is there and holds. When it is, the drawing is the owner's to judge again: \`sz-eyes contract claim design feel --status unchecked --note "<in the owner's language: what they said last time, and what was changed for it>"\`, as an owner's claim that waits for them is marked. While a screen does not hold, leave **feel** as it is.`
+        ? `Contract \`design\` is there: record on it. \`sz-eyes contract claim design screens --status proven|refuted --note "<the sweep's summary line>"\`: proven only when every screen of the plan is there and holds${GAME ? ', and the play scene played its loop' : ''}. When it is, the drawing is the owner's to judge again: \`sz-eyes contract claim design feel --status unchecked --note "<in the owner's language: what they said last time, and what was changed for it>"\`, as an owner's claim that waits for them is marked. While a screen does not hold, leave **feel** as it is.`
         : `If there is no contract \`design\` yet (\`sz-eyes contract show design\`), record it, its words in the owner's language, then \`sz-eyes contract freeze design\`, with no files:
-\`sz-eyes contract new design --lane M --request "<the product in a sentence, in the owner's language>" --claim "screens|<every screen of the plan is in the prototype and none is cut off, at phone size and at its limits>|command:<the sweep command as you ran it>" --claim "feel|<the owner's own judgement: this is the product, build it as drawn>|owner:.sz/design/prototype.html"\`
-Then \`sz-eyes contract claim design screens --status proven|refuted --note "<the sweep's summary line>"\`: proven only when every screen of the plan is there and holds. Leave **feel** to the owner.`
+\`sz-eyes contract new design --lane M --request "<the product in a sentence, in the owner's language>" --claim "screens|<${GAME ? 'every screen of the plan is in the prototype, none is cut off at the size the game is played at, and the play scene plays one loop' : 'every screen of the plan is in the prototype and none is cut off, at phone size and at its limits'}>|command:<the sweep command as you ran it>" --claim "feel|<the owner's own judgement: this is the product, build it as drawn>|owner:.sz/design/prototype.html"\`
+Then \`sz-eyes contract claim design screens --status proven|refuted --note "<the sweep's summary line>"\`: proven only when every screen of the plan is there and holds${GAME ? ', and the play scene played its loop' : ''}. Leave **feel** to the owner.`
     }
 
 Change nothing in the prototype or the plan. Return how many screens the plan has, how many of them hold, how many drawings the sweep measured (its summary line counts every drawing, a screen's states and limits too, and calls each a screen), and every screen that does not hold (a drawing at its limits too) with what was found; under "same", every screen the sweep says shows the overview or the same picture as another, with what it shows instead.${FINISH}`,
@@ -654,12 +687,12 @@ async function drawScreens(state, said) {
   if (state === 'again') {
     log(`the owner said no to the prototype: it is drawn again from what they said, and put before them again`)
     const redrawn = await agent(
-      `You are the designer of a new product, and its owner has looked at the prototype of its screens and said no. ${DESIGN_GROUND}${DESIGN_RECORD}${SAND} Load the \`sz:design\` skill: it is how the prototype was made, and how you change it.
+      `You are the designer of a new product, and its owner has looked at the prototype of its screens and said no. ${DESIGN_GROUND}${DESIGN_RECORD}${SAND}${GAME_TOLD} Load the \`sz:design\` skill: it is how the prototype was made, and how you change it.
 
 What the owner said, in their words:
 ${said || '(the plan did not bring their words: read them in the note of the claim feel, `sz-eyes contract show design`)'}
 
-The plan of the screens (\`.sz/plan/\`) and the reference board (\`.sz/design/refs.md\`) stand. Read \`.sz/design/direction.md\`, and look at the prototype as it is (\`.sz/design/prototype.html\`, a picture of each screen under \`.sz/design/shots/\`). Change what they said and nothing they did not: where it is about a part or a token, change it there, and every screen made from it changes with it; what they did not speak of stays as it is. Where what they said changes the plan itself (a screen to drop or to add, a step taken out), change \`.sz/plan/\` for exactly that as well, so that the plan and the drawing say the same: whoever measures after you goes by the plan's screens. Measure as the skill says before you return, and correct \`direction.md\` where it no longer says what is drawn. Start no other agent.
+The plan of the screens (\`.sz/plan/\`) and the reference board (\`.sz/design/refs.md\`) stand. Read \`.sz/design/direction.md\`, and look at the prototype as it is (\`.sz/design/prototype.html\`, a picture of each screen under \`.sz/design/shots/\`). Change what they said and nothing they did not: where it is about a part or a token, change it there, and every screen made from it changes with it; what they did not speak of stays as it is. Where what they said changes the plan itself (a screen to drop or to add, a step taken out), change \`.sz/plan/\` for exactly that as well, so that the plan and the drawing say the same: whoever measures after you goes by the plan's screens. Measure as the skill says before you return, and correct \`direction.md\` where it no longer says what is drawn. Start no other agent.${GAME ? ' The product is a game (the section "A game" of the skill): what they said of the scene is mended in the scene, and the rules of `.sz/plan/game.md` change only where their words are about the rules. A game they named says what they want to feel, and its machine is not rebuilt here.' : ''}
 
 Return what you changed for each thing they said.`,
       { label: 'design:again', phase: 'Design', ...effort('build'), ...model('design'), schema: { type: 'object', properties: { changed: { type: 'array', items: { type: 'string' } }, couldNot: { type: 'array', items: { type: 'string' } } }, required: ['changed'] } },
@@ -670,7 +703,7 @@ Return what you changed for each thing they said.`,
     const [planned, board, drew] = await beside([
       () =>
         agent(
-          `You plan the screens of a new product, as files a designer draws from. ${DESIGN_GROUND}${SAND}
+          `You plan the screens of a new product, as files a designer draws from. ${DESIGN_GROUND}${SAND}${GAME_TOLD}
 
 The owner's request:
 ${request}
@@ -681,7 +714,7 @@ Take up what is there: an earlier run may have stopped part of the way. If \`.sz
 
 Load the \`sz:design\` skill with the Skill tool only to learn where its folder is, and read its \`references/handoff.md\` whole. That file is what you follow (the skill itself is the designer's, who works beside you): look at how shipped products take a person through these journeys, then write \`.sz/plan/frame.md\` first and whole, then one file a screen under \`.sz/plan/screens/\` in the order of the product's main path, each under another name and renamed when it is whole, and when the last is written, the empty file \`.sz/plan/screens/DONE\`.
 
-A designer starts drawing the moment \`.sz/plan/frame.md\` exists, and takes each screen as its file appears. So write the frame whole and as soon as you can, before any screen; then the screens in order, without going back to change one that is written. (Planned whole first and drawn after, 25 screens took 19 minutes to plan before the drawing could start.) What the request and the answers leave open about structure is decided in the frame and marked as decided there. Carry what the brief reserved for the designer or builder into section 11 with its constraint.
+A designer starts drawing the moment \`.sz/plan/frame.md\` exists, and takes each screen as its file appears. So write the frame whole and as soon as you can, before any screen; then the screens in order, without going back to change one that is written. (Planned whole first and drawn after, 25 screens took 19 minutes to plan before the drawing could start.) What the request and the answers leave open about structure is decided in the frame and marked as decided there. Carry what the brief reserved for the designer or builder into section 11 with its constraint.${GAME ? GAME_PLANNED : ''}
 
 What is real is found before any screen is written (sections 2 and 10 of the frame), by this rule: ${REAL} Return that list under "notReal", an entry each, with what the one thing needs and is not at hand as entries on its path: the owner is asked for those while they look at the drawing, and the build does not start without them.
 
@@ -690,7 +723,7 @@ Write no spec, no code and no picture. Return the screen ids in the order of the
         ),
       () =>
         agent(
-          `You make the reference board of a new product: how shipped products do the screens it stands on. ${DESIGN_GROUND}${SAND}
+          `You make the reference board of a new product: how shipped products do the screens it stands on. ${DESIGN_GROUND}${SAND}${GAME_TOLD}
 
 The owner's request:
 ${request}
@@ -701,12 +734,12 @@ Take up what is there: if \`.sz/design/refs.md\` is there, an earlier run made t
 
 Load the \`sz:design\` skill and do its step 1 ("Look at how shipped products do these screens"), and only that: a designer beside you does the rest, and waits for your board. Do not wait for the plan of the screens, which is being written at the same time: name the kinds of screen this product stands on from the request, and start with the house library. Before you write the board, read \`.sz/plan/frame.md\` (wait for it if it is not there yet: \`until [ -e .sz/plan/frame.md ]; do sleep 10; done\`; if it is still not there after twenty minutes, whoever plans the screens has failed: write the board without this check and say so under "problem") and check your kinds against its one thing and its list of screens; change a kind it shows to be wrong. Write \`.sz/design/refs.md\` last, whole, under another name and renamed when it is: the designer starts the moment it exists. (Made alone, a board took 10 minutes.)
 
-Return the primary reference, the kinds of screen the board covers, and which reference tools answered a search (Mobbin, Refero, or the library only).`,
+${GAME ? `${GAME_BOARD}\n\n` : ''}Return the primary reference, the kinds of screen the board covers, and which reference tools answered a search (Mobbin, Refero, or the library only).`,
           { label: 'refs', phase: 'Design', schema: BOARD, ...effort('build'), ...model('design') },
         ),
       () =>
         agent(
-          `You are the designer of a new product: you draw every screen of it in its final look, as one clickable prototype, before anything of it is built. ${DESIGN_GROUND}${DESIGN_RECORD}${SAND}
+          `You are the designer of a new product: you draw every screen of it in its final look, as one clickable prototype, before anything of it is built. ${DESIGN_GROUND}${DESIGN_RECORD}${SAND}${GAME_TOLD}
 
 The owner's request:
 ${request}
@@ -715,7 +748,7 @@ Load the \`sz:design\` skill and follow it, the whole stage, by yourself: start 
 until [ -e .sz/plan/frame.md ] && [ -e .sz/design/refs.md ]; do sleep 10; done
 If either is still not there after twenty minutes, draw nothing and return saying which. Then draw the screens that are written and wait for the next, as the skill shows, until \`.sz/plan/screens/DONE\` is there and every screen is drawn. Measure as the skill says before you return: someone who drew nothing measures it again after you.
 
-Take up what is there: if \`.sz/design/prototype.html\` is there when you start, an earlier run began the drawing and stopped. Read \`.sz/design/direction.md\` and the file, keep its direction, its tokens, its parts and every screen it has, and draw only what is missing (a screen of the plan with no address in it, a section of \`direction.md\` not written), then measure all of it.
+${GAME ? `${GAME_DRAWN}\n\n` : ''}Take up what is there: if \`.sz/design/prototype.html\` is there when you start, an earlier run began the drawing and stopped. Read \`.sz/design/direction.md\` and the file, keep its direction, its tokens, its parts and every screen it has, and draw only what is missing (a screen of the plan with no address in it, a section of \`direction.md\` not written), then measure all of it.
 
 Return as the skill says.`,
           { label: 'design', phase: 'Design', schema: DRAWN, ...effort('build'), ...model('design') },
@@ -735,12 +768,12 @@ Return as the skill says.`,
   for (let round = 1; round <= 2 && swept && !(swept.sandbox || '').trim() && !holds(swept); round++) {
     const findings = notHeld(swept).map((f) => `- ${f.screen}: ${f.found}`).join('\n') || `- ${Number(swept.screens) - Number(swept.hold)} of the plan's ${swept.screens} screen(s) do not hold (the measurement named none)`
     await agent(
-      `You are the designer of a new product's prototype, mending what a measurement found. ${DESIGN_GROUND}${SAND} Load the \`sz:design\` skill: its parts, its words and its look hold here as when it was drawn. If the mend changes a recorded drawing decision, update its line and reason in \`.sz/design/direction.md\`.
+      `You are the designer of a new product's prototype, mending what a measurement found. ${DESIGN_GROUND}${SAND}${GAME_TOLD} Load the \`sz:design\` skill: its parts, its words and its look hold here as when it was drawn. If the mend changes a recorded drawing decision, update its line and reason in \`.sz/design/direction.md\`.
 
-Someone who did not draw it measured \`.sz/design/prototype.html\` at phone size (\`${SWEEP}\`, the screens listed in \`.sz/design/sweep.txt\`), and these do not hold:
+Someone who did not draw it measured \`.sz/design/prototype.html\` at ${measuredAt()} (\`${sweepLine()}\`, the screens listed in \`.sz/design/sweep.txt\`), and these do not hold:
 ${findings}
 
-${THEME_ADDRESS} Set drawing_url accordingly for the same sweep. Mend the part, not the screen: a name cut off in one row is cut off in every row made from that part, so the cause is mended where the part is defined, and every screen made from it has the mend. A screen of the plan that the prototype does not have is drawn now, from its file under \`.sz/plan/screens/\`, of the same parts. Then run the same sweep yourself until it reports nothing (a third run means a part is wrong, not a screen). Change nothing in the plan, and start no other agent. Return what you changed.`,
+${drawingAddress()} Set drawing_url accordingly for the same sweep.${GAME ? ' A play scene found not to play is mended in its rules, as `sz:game` says a game is built, until one loop runs with the time held. Where a finding says the plan of the game is not whole, the sections `sz-eyes game page` names are yours to write into `.sz/plan/game.md`, as `design.md` of `sz:game` says, and the drawing follows them.' : ''} Mend the part, not the screen: a name cut off in one row is cut off in every row made from that part, so the cause is mended where the part is defined, and every screen made from it has the mend. A screen of the plan that the prototype does not have is drawn now, from its file under \`.sz/plan/screens/\`, of the same parts. Then run the same sweep yourself until it reports nothing (a third run means a part is wrong, not a screen). ${GAME ? 'Change nothing else in the plan' : 'Change nothing in the plan'}, and start no other agent. Return what you changed.`,
       { label: `fix:design:${round}`, phase: 'Design', ...effort('build'), ...model('design'), schema: { type: 'object', properties: { changed: { type: 'string' } }, required: ['changed'] } },
     )
     swept = await sweepDesign(state === 'again')
@@ -756,7 +789,7 @@ ${THEME_ADDRESS} Set drawing_url accordingly for the same sweep. Mend the part, 
   // The sweep's own line counts drawings (a screen's states and limits too) and calls each a screen: both numbers
   // are said, so that 24 screens and "44 screens" are not read as a disagreement.
   const drawings = Number(swept.drawings) > Number(swept.screens) ? ` (${swept.drawings} drawings with their states and limits)` : ''
-  log(`DESIGN READY: open .sz/design/prototype.html. ${swept.screens} screen(s) of the plan drawn${drawings}, all ${swept.screens} hold at phone size and at their limits${asks ? `.${asks}` : ''}`)
+  log(`DESIGN READY: open .sz/design/prototype.html. ${swept.screens} screen(s) of the plan drawn${drawings}, all ${swept.screens} hold at ${GAME ? `${GAME} size, and the play scene plays one loop` : 'phone size and at their limits'}${asks ? `.${asks}` : ''}`)
   return null
 }
 
@@ -861,7 +894,7 @@ let design = DESIGNS.includes(plan.design) ? plan.design : 'none'
 if (design === 'needed' || design === 'again') {
   const short = await drawScreens(design, typeof plan.said === 'string' ? plan.said.trim() : '')
   if (short) return stopAtDesign(short)
-  if (!designGo) return stopAtDesign(WAITS + askAtDrawing())
+  if (!designGo) return stopAtDesign(waits() + askAtDrawing())
   log('the owner said to go on without judging the prototype first (design: "go"): the first pass is planned from it and built to it, and how it feels stays theirs to say')
   phase('Plan')
   plan = await planIt('start')
@@ -869,7 +902,7 @@ if (design === 'needed' || design === 'again') {
   learn(plan)
   design = DESIGNS.includes(plan.design) ? plan.design : 'none'
 }
-if (design === 'waiting' || design === 'needed' || design === 'again') return stopAtDesign(WAITS)
+if (design === 'waiting' || design === 'needed' || design === 'again') return stopAtDesign(waits())
 if (!Array.isArray(plan.milestones) || plan.milestones.length === 0) return { error: 'no plan came back' }
 if (redteam === 'plan' || redteam === 'both') {
   const review = await redTeam('plan', null, null)
@@ -927,8 +960,8 @@ const FIRST_STEPS = (m, replaces) => `2. Write first only the tests of what is p
 3. Freeze: \`sz-eyes contract freeze ${m.id} --frozen <each of those files>\`, each file as its own \`--frozen\` (with no files if there are none). From here you edit neither the contract nor those files. If you later find that one of them is itself wrong about how it checks (a quoting error, a figure copied wrong), do not work around it and do not stop: finish the build, and list it under "disputes" with the file and exactly what is wrong; someone who did not build this will settle it.`
 // The look of a first pass whose every screen was drawn before it was built is settled: the builder carries it,
 // and its first look sets each built screen beside its drawing.
-const DRAWN_BUILD = `, and it is settled: every screen was drawn before this build (\`.sz/design/prototype.html\`), and that drawing is what is built, so do not settle it again. \`.sz/design/direction.md\` ends with what you need (빌더에게: the tokens, the parts, each screen's parts and its address in the prototype). ${THEME_ADDRESS} Carry the background, text colour and brand of that theme into the product. Carry the prototype's tokens and parts: for a web product its markup and CSS as they are; for a phone app the tokens, the parts and each screen's order, written again in the toolkit. Each screen is built as drawn: the same content in the same order, made of the same parts, in the same tokens. \`sz:taste\` is for what the design leaves open.`
-const AS_DRAWN = ` Every screen of this product was drawn before it was built (\`.sz/design/prototype.html\`, a picture of each under \`.sz/design/shots/\`), and the first pass was built to that drawing. ${THEME_ADDRESS} Its pictures are the canonical set for that address. For the claim that every screen is built as drawn, where it is yours: take a picture of each built screen the way \`sz-eyes web sweep\` does (one browser, every screen at phone size, \`--out\` a folder under the contract's evidence folder) and set it beside its drawing. For every difference in content, order, parts or tokens, read the contract's other claims. Where one of them requires what the built screen has (the words of a form the law gives, a figure its source gives, a control the claim names), the difference stands: write each, with its screen and the claim that requires it, into a file under the contract's evidence folder and name that file as this claim's evidence, because the owner said yes to the drawing and is told where the product leaves it and why. A difference that no claim requires is this claim shown false: name every one with its screen, not the first, because whoever mends them is handed the whole list. Where the sweep says a built screen is the same picture as another and their drawings differ, the product does not show that screen at its address: name it with the one it repeats.`
+const DRAWN_BUILD = `, and it is settled: every screen was drawn before this build (\`.sz/design/prototype.html\`), and that drawing is what is built, so do not settle it again. \`.sz/design/direction.md\` ends with what you need (빌더에게: the tokens, the parts, each screen's parts and its address in the prototype). ${drawingAddress()}${GAME ? '' : ' Carry the background, text colour and brand of that theme into the product.'} Carry the prototype's tokens and parts: for a web product its markup and CSS as they are; for a phone app the tokens, the parts and each screen's order, written again in the toolkit. Each screen is built as drawn: the same content in the same order, made of the same parts, in the same tokens. \`sz:taste\` is for what the design leaves open.`
+const AS_DRAWN = ` Every screen of this product was drawn before it was built (\`.sz/design/prototype.html\`, a picture of each under \`.sz/design/shots/\`), and the first pass was built to that drawing. ${drawingAddress()} Its pictures are the canonical set for that address. For the claim that every screen is built as drawn, where it is yours: take a picture of each built screen the way \`sz-eyes web sweep\` does (one browser, every screen at phone size, \`--out\` a folder under the contract's evidence folder) and set it beside its drawing. For every difference in content, order, parts or tokens, read the contract's other claims. Where one of them requires what the built screen has (the words of a form the law gives, a figure its source gives, a control the claim names), the difference stands: write each, with its screen and the claim that requires it, into a file under the contract's evidence folder and name that file as this claim's evidence, because the owner said yes to the drawing and is told where the product leaves it and why. A difference that no claim requires is this claim shown false: name every one with its screen, not the first, because whoever mends them is handed the whole list. Where the sweep says a built screen is the same picture as another and their drawings differ, the product does not show that screen at its address: name it with the one it repeats.`
 // A builder sets what it built beside the drawing once before it returns. (2026-11-22: one product's first pass
 // was built three times from the same drawing. Twice without this: by one comparison of the words on 27 screen
 // states, 79 and 75% of the drawing's lines stood on the built screens in order, and in the second of the two a
@@ -941,9 +974,12 @@ const AS_DRAWN = ` Every screen of this product was drawn before it was built (\
 // before the rest existed. What another claim requires is not mended toward the drawing (mending the words of a
 // statutory form to the drawing's would have been the fault) and is returned under "unlike", which the run logs
 // and returns; whether a claim does require it is judged by whoever verifies, not on the builder's word.
-const BESIDE_DRAWING = ` Then, once, set what you built beside its drawing. ${THEME_ADDRESS} Use the canonical pictures for that address as the reference. Take a picture of every state the drawing has (\`.sz/design/sweep.txt\` lists them, a picture of each is under \`.sz/design/shots/\`; a sheet of the drawing's own parts is not a screen of the product) on the product as it now stands, at phone size, into the contract's evidence folder under \`built/\`, and read each beside its drawing. Write down every difference in content, order, parts or tokens, with its screen. A difference that comes from a part or a token is mended at the part, so that it is right on every screen made of it. A difference that another claim requires (the words of a form the law gives, a figure a rule works out) is not mended toward the drawing: it stays, and you return it under "unlike" with the claim that requires it, because the drawing is the owner's and so is the choice between the two. Mend the rest and take those pictures again. Do not set them beside the drawing a second time: whoever verifies does, and this look is to hand them fewer differences, not to prove the claim.`
+const BESIDE_DRAWING = ` Then, once, set what you built beside its drawing. ${drawingAddress()} Use the canonical pictures for that address as the reference. Take a picture of every state the drawing has (\`.sz/design/sweep.txt\` lists them, a picture of each is under \`.sz/design/shots/\`; a sheet of the drawing's own parts is not a screen of the product) on the product as it now stands, at phone size, into the contract's evidence folder under \`built/\`, and read each beside its drawing. Write down every difference in content, order, parts or tokens, with its screen. A difference that comes from a part or a token is mended at the part, so that it is right on every screen made of it. A difference that another claim requires (the words of a form the law gives, a figure a rule works out) is not mended toward the drawing: it stays, and you return it under "unlike" with the claim that requires it, because the drawing is the owner's and so is the choice between the two. Mend the rest and take those pictures again. Do not set them beside the drawing a second time: whoever verifies does, and this look is to hand them fewer differences, not to prove the claim.`
 const LEFT_OPEN = ` If there was a dive, ${BRIEF} Where its brief lists 비워 둘 것, carry the designer's choices from \`.sz/design/direction.md\` and the builder's earlier choices from \`.sz/map.md\`. Decide the input, timing and implementation still open for this milestone within each constraint. For each choice, write one line with the decision and its reason in \`.sz/map.md\`. What the brief filled is not yours to change: where it cannot be built as it says, stop and say so under "blocked".`
-const FIRST = `This milestone is the product's first pass: all of it, in one stretch, by you. Work in this order. The look first${toDrawing ? DRAWN_BUILD : ' (load `sz:taste`: colour, type and spacing settled once, as names every screen uses).'} The frame: how a person gets from one area to another, and the shapes of everything that will be stored. Then the one thing the product is for, to the quality it will be used at. When that path works: start the product, write the command that starts it into \`.sz/map.md\`, put a picture of each of its screens at phone size into the contract's evidence folder under \`early/\`, and commit with a message that begins \"look:\". The owner may open it from then on, before anything else exists. Then every other area, each to its claims. Work down the claims, and run each flow as you finish what it shows. Before you return, fill every field with the longest value the spec allows and look at every screen at phone size (\`sz-eyes web look <address> --size phone\` says what is cut off, what scrolls sideways and what is too small to press): mend it wherever the same thing is shown, not on the one screen where you saw it.${toDrawing ? BESIDE_DRAWING : ''} Do not stop to report in between: you are done when every claim's own check passes and the product has run in front of you.
+// A game's first pass begins with what makes it provable: rules that run without a screen, its tables, and the
+// command that plays a thousand runs. The scene is drawn on those, so that what is looked at is what was proven.
+const GAME_FIRST = GAME ? ` This product is a game, and its first pass begins before the look, as \`sz:game\` says: the rules as one module that knows no page, the tables of what the game is made of (\`.sz/plan/game.md\`, 내용물), and the \`sim\` command that plays a thousand runs without a screen, named in \`.sz/map.md\`. Run the \`sim\` for each build the page names as soon as it runs, and tune the tables to the page's targets before you go on: a build that cannot be finished is found in seconds here and in an hour by whoever verifies.${toDrawing ? ' The prototype\'s play scene ran its loop on rules written into its page: here those rules are the module, and the scene is drawn on it as it was drawn there.' : ''} Then the order below.` : ''
+const FIRST = `This milestone is the product's first pass: all of it, in one stretch, by you.${GAME_FIRST} Work in this order. The look first${toDrawing ? DRAWN_BUILD : ' (load `sz:taste`: colour, type and spacing settled once, as names every screen uses).'} The frame: how a person gets from one area to another, and the shapes of everything that will be stored. Then the one thing the product is for, to the quality it will be used at. When that path works: start the product, write the command that starts it into \`.sz/map.md\`, put a picture of each of its screens at phone size into the contract's evidence folder under \`early/\`, and commit with a message that begins \"look:\". The owner may open it from then on, before anything else exists. Then every other area, each to its claims. Work down the claims, and run each flow as you finish what it shows. Before you return, fill every field with the longest value the spec allows and look at every screen at phone size (\`sz-eyes web look <address> --size phone\` says what is cut off, what scrolls sideways and what is too small to press): mend it wherever the same thing is shown, not on the one screen where you saw it.${toDrawing ? BESIDE_DRAWING : ''} Do not stop to report in between: you are done when every claim's own check passes and the product has run in front of you.
 `
 // A milestone shown on a simulator is built so that its flows can be written: a flow presses a field by its id.
 // (2026-11-19: no field of a phone app had one. The verifier's flow pressed each by its words, Maestro pressed
@@ -1081,7 +1117,7 @@ async function milestone(m, n, before, where) {
   const started = !resumed
     ? null
     : await runAgent(
-        `A milestone of this product was built by an earlier run and has not been verified to the end. Before anyone looks at it, start it. ${GROUND}${SAND} ${TOOLS}${PLACE}${TIGHT}
+        `A milestone of this product was built by an earlier run and has not been verified to the end. Before anyone looks at it, start it. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}${PLACE}${TIGHT}
 
 Milestone "${m.title}" (${m.id}), contract \`${m.contractId}\` (read it: \`sz-eyes contract show ${m.contractId}\`). ${m.launch ? `It is said to be launched like this: ${m.launch}` : `The plan did not say how it is launched: \`sz-eyes contract show ${m.contractId}\` gives it on the line 띄우는 법 (what its builder said when it stood), and where the contract has no such line, \`.sz/map.md\` says how the product is started.`}
 
@@ -1095,7 +1131,7 @@ Stop what you started, and return the exact command that starts it now.`,
         { label: `start:${m.id}`, phase: 'Build', schema: STARTED, ...effort('build'), ...model('build') },
       )
   const built = resumed ? (started ? { contractId: m.contractId, summary: started.summary || 'built in an earlier run', launch: started.launch || m.launch || '', blocked: started.blocked || '', disputes: m.disputes || [] } : null) : await runAgent(
-    `You are building milestone ${n} of ${milestones.length} of a product, with nobody watching. ${GROUND}${SAND} ${TOOLS}${PLACE}${TIGHT}
+    `You are building milestone ${n} of ${milestones.length} of a product, with nobody watching. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}${PLACE}${TIGHT}
 
 Milestone "${m.title}" (${m.id}): ${m.builds}
 ${m.first ? FIRST : ''}${LEFT_OPEN}
@@ -1211,7 +1247,7 @@ ${many ? 'Each' : 'It'} was frozen by that contract or by an earlier one that is
   // again: null for the first look, or what was shown false and has been worked on since.
   const verify = (again, share) =>
     runAgent(
-      `Verify contract \`${built.contractId}\` of the project in ${here}.${PLACE}${SAND} The product is launched like this: ${built.launch}. ${
+      `Verify contract \`${built.contractId}\` of the project in ${here}.${PLACE}${SAND}${GAME_TOLD} The product is launched like this: ${built.launch}. ${
         again && again.narrow
           ? `This look is about these claims and nothing else: ${again.claims.join(', ')}. Since the last verdict on each, a ruling corrected how its frozen check presses or reads (not what it expects), and the look after the fix gave it no verdict: ${again.corrected.map((c) => `${c.id} (${c.file}${c.changed ? `: ${c.changed.slice(0, 200)}` : ''})`).join('; ')}. A claim does not stand on a check that nobody who verifies has run since it was corrected. Run each by its check as it is now, on the product as it is now, and record each with \`sz-eyes contract claim\`: proven where the check walks to its end in front of you and shows what the claim says, refuted with the figure where it does not, unchecked with what stopped it where it cannot be run here. What that check, or the screen in front of you as it runs, shows wrong is that claim shown false. Run no other claim's check, show nothing again of what stood before this work, and look for no new cases: every other claim has its verdict from the look before this one. Return these claims and no other, nothing under "carried", and under "noticed" only what you notice that is new.`
           : again
@@ -1338,7 +1374,7 @@ ${many ? 'Each' : 'It'} was frozen by that contract or by an earlier one that is
     const narrowed = unfixed.length > 0 && named.every(Boolean)
     const open = narrowed ? verdict.refuted.filter((r) => named.includes(r.id)) : verdict.refuted
     const ruled = await runAgent(
-      `Claims of contract \`${built.contractId}\` of the project in ${here} were shown false on the running product by someone who did not build it.${PLACE}${SAND} ${TOOLS} The product is launched like this: ${built.launch}.
+      `Claims of contract \`${built.contractId}\` of the project in ${here} were shown false on the running product by someone who did not build it.${PLACE}${SAND}${GAME_TOLD} ${TOOLS} The product is launched like this: ${built.launch}.
 
 The claims shown false, each with what happened instead:
 ${open.length > 0 ? open.map((r) => `- ${r.id}: ${r.fact}${sameCause(r).length > 0 ? ` (the same cause as ${sameCause(r).join(', ')}: rule the cause once, and say for each claim which it is)` : ''}`).join('\n') : 'None of the claims shown false is yours to decide this time: what follows is about frozen checks that now press or read an old form.'}
@@ -1495,7 +1531,7 @@ Change no product code and no claim's words, and no flow or test except as the t
     const lastTime = twice.length > 0 ? `\n${twice.length > 1 ? 'These were' : 'This one was'} mended once already and shown false again. What was found the time before:\n${twice.map((r) => `- ${r.id}${rootOf(r.id) === r.id ? '' : ` (the cause it shares with ${rootOf(r.id)}, which was mended)`}: ${String(found.get(rootOf(r.id))).slice(0, 600)}`).join('\n')}\nA claim is handed to a fixer twice: this is the last time. Where what was found now is another case of the kind found before, a patch for that case meets a third. Mend the kind: change what makes such cases possible, so that none of the kind is left (do not take in or keep what the product cannot handle, do not state a figure it cannot know, work a figure out the way the thing it describes is made), and say under "fixed" why no further case of the kind can come. If that cannot be done, the claim cannot be made true as it is worded: put it under "notFixed" and say why.\n` : ''
     for (const r of verdict.refuted) found.set(rootOf(r.id), r.fact)
     const mended = await runAgent(
-      `You are fixing a product so that claims shown false on it become true. ${GROUND}${SAND} ${TOOLS}${PLACE}
+      `You are fixing a product so that claims shown false on it become true. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}${PLACE}
 
 Contract \`${built.contractId}\` (read it: \`sz-eyes contract show ${built.contractId}\`). The product is launched like this: ${built.launch}.
 Someone who did not build it operated the product and found these claims false:
@@ -1586,7 +1622,7 @@ ${round === 1 && earlier ? 'An earlier run found these and stopped; it, or someo
         const backlog = `${where ? where + '/' : ''}.sz/backlog.md`
         const seen = first.checks.filter((c) => c && c.weight === 'fatal').map((c) => `  ${c.what} (at ${c.where}): ${c.why}`)
         const mendedReview = await runAgent(
-          `You are mending a product because a review in a new conversation, made on the running product, found what no claim covers. ${GROUND}${SAND} ${TOOLS}${PLACE}
+          `You are mending a product because a review in a new conversation, made on the running product, found what no claim covers. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}${PLACE}
 
 Contract \`${built.contractId}\` (read it: \`sz-eyes contract show ${built.contractId}\`). The product is launched like this: ${built.launch}.
 What the review found (it is also in \`${backlog}\`):
@@ -1739,7 +1775,7 @@ Run nothing else and judge nothing.${FINISH}`,
   const stuck = (joined.conflicted || []).map((c) => ({ m: group.find((g) => g.id === c.id), files: c.files })).filter((c) => c.m)
   for (const { m, files } of stuck) {
     await agent(
-      `You are bringing one milestone's work up to date with the product it has to join. ${GROUND}${SAND} ${TOOLS}
+      `You are bringing one milestone's work up to date with the product it has to join. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}
 
 Milestone "${m.title}" (contract \`${m.id}\`, closed) was built in the folder \`${whereOf.get(m.id)}\` beside others. The others have been brought into the project's own folder, and this one's branch no longer merges into it: ${files.join(', ') || '(git did not say which files)'}.
 
@@ -1766,7 +1802,7 @@ Do not merge anything into the project's own folder yourself, and do not record 
     const record = `\`sz-eyes standing record <contract>/<claim> --status holds|broken|unchecked --during ${lastId} --note "<what was run and what it showed>"\``
     const look = (again) =>
       joinedAgent(
-        `Milestones ${group.filter((m) => merged.has(m.id)).map((m) => `"${m.title}"`).join(', ')} of the project in the current folder were built side by side, each proven in a folder of its own, and have just been brought into this one. Nobody has seen them together. There is no new claim to prove.${SAND} ${
+        `Milestones ${group.filter((m) => merged.has(m.id)).map((m) => `"${m.title}"`).join(', ')} of the project in the current folder were built side by side, each proven in a folder of its own, and have just been brought into this one. Nobody has seen them together. There is no new claim to prove.${SAND}${GAME_TOLD} ${
           again
             ? `This is a second look, after a fix. These promises did not hold when the milestones were brought together: ${again.join(', ')}. Show each again, and once more everything else that stands, since a fix can break a neighbour.`
             : `Show again every claim that stands (\`sz-eyes standing\`) on the product as it is now in this folder: run every flow, test and command they are shown by (the project's whole check command in one go where it has one), and look at each screen that more than one of these milestones changed.`
@@ -1777,7 +1813,7 @@ Do not merge anything into the project's own folder yourself, and do not record 
     for (let round = 1; round <= 2 && gate && !(gate.sandbox || '').trim() && (gate.broken || []).length > 0; round++) {
       const broke = gate.broken.map((b) => `- ${b.key}: ${b.fact}`).join('\n')
       const joinMend = await joinedAgent(
-        `You are fixing a product after milestones that were built side by side were brought into one. ${GROUND}${SAND} ${TOOLS}
+        `You are fixing a product after milestones that were built side by side were brought into one. ${GROUND}${SAND}${GAME_TOLD} ${TOOLS}
 
 Each was proven alone. Together, these promises do not hold (each is a standing claim: \`sz-eyes standing\` shows how it is checked):
 ${broke}
