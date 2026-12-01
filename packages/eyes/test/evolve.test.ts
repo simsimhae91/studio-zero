@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { EVOLVE_SECTIONS, readRecord, renderRecord, windowOf } from '../src/evolve.ts';
+import { homedir } from 'node:os';
+import { EVOLVE_SECTIONS, pathsIn, readRecord, renderRecord, windowOf } from '../src/evolve.ts';
 
 const root = new URL('../../../', import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, root), 'utf8');
@@ -97,6 +98,12 @@ test('a record with no run or words behind it is refused', () => {
   assert.deepEqual(said('- `docs/runs/2026-12-01-game-plan/`', dir), []);
   assert.deepEqual(said(`- \`${dir}/product/.sz/contracts/design\``, dir), []);
   assert.match(said('- `docs/runs/2026-12-02-made-up/`', dir)[0]!, /## 실패 기록 names docs\/runs\/2026-12-02-made-up\/, and it is not there/);
+  // A made-up run beside real words is still made up (found by the review in a new conversation, 2026-12-01).
+  assert.deepEqual(said('- 주인: "이건 그냥 카피잖아.." (2026-12-01)\n- docs/runs/2026-12-02-made-up/', dir), ['## 실패 기록 names docs/runs/2026-12-02-made-up/, and it is not there']);
+  // A path is a word: a prefix before it, a Korean particle after it, ~ for home, an address left alone.
+  assert.deepEqual(pathsIn('products/x/docs/runs/a/에서 본 것, ~/p/.sz/contracts/design. https://github.com/o/r/tree/main/docs/runs/a'), ['products/x/docs/runs/a/', `${homedir()}/p/.sz/contracts/design`]);
+  mkdirSync(join(dir, 'products/x/docs/runs/a'), { recursive: true });
+  assert.deepEqual(said('- products/x/docs/runs/a/에서 계획에 빌드가 없었다.', dir), []);
 });
 
 test('the window is the record\'s own day minus ninety days, and a record dated in the future is refused', () => {
@@ -127,6 +134,13 @@ test('a source is a page or a path, of one of two kinds, and a row without a lin
   writeFileSync(join(dir, 'docs/runs/x/guideline.md'), '지침');
   assert.deepEqual(row('| 1 | 도메인 | 지침서 | 날짜 없음 | `docs/runs/x/guideline.md` | 채택 1 |', dir), []);
   assert.match(row('| 1 | 도메인 | 지침서 | 날짜 없음 | docs/runs/x/missing.md | 채택 1 |', dir)[0]!, /자료 1 links docs\/runs\/x\/missing\.md, and it is not there/);
+  // A source written as a line of prose is not held to the window, so it is refused; a section with no row says why.
+  const prose = (body: string): string[] => problems(whole({ '## 자료': body }));
+  assert.match(prose('- 하네스: 어떤 글, 2026-03-24, https://example.org/old')[0]!, /## 자료 names an address outside its table/);
+  assert.match(prose('표로 정리할 자료를 아직 고르지 못했다.')[0]!, /## 자료 has no row: write the sources as a table/);
+  assert.deepEqual(prose('없다. 이번 규칙은 주인의 말과 이 저장소의 실측 위에 있다.'), []);
+  // A separator of single dashes is not a row, and an escaped pipe stays in its cell.
+  assert.deepEqual(row('|-|-|-|-|-|-|\n| 1 | 도메인 | 지침서 \\| 2판 | 날짜 없음 | https://example.org/a | 채택 1 |'), []);
 });
 
 test('sz-eyes evolve check reads a record file, exits 1 until it is whole, and prints the counts', () => {

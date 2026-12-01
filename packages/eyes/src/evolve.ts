@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { type FixedSection, fixedLines, readFixed, sections } from './sections.ts';
 
@@ -45,8 +46,18 @@ export type EvolveRecord = {
   from: string | null;
 };
 
-/** A path in the record, as written, and whether it is there (unknown when the record is read with no folder). */
-const PATH = /(?:\/[^\s`'"()|<>]*?)?(?:docs\/runs\/|\.sz\/contracts\/)[^\s`'"()|<>]+/g;
+/**
+ * The paths a section names: each word (between spaces, quotes and brackets) that holds `docs/runs/` or
+ * `.sz/contracts/`, with what trails it in a sentence taken off (punctuation, a Korean particle: `docs/runs/x/에서`),
+ * `~` read as the home folder, and an address left alone.
+ */
+export function pathsIn(text: string): string[] {
+  return text
+    .split(/[\s`'"()<>|\[\]]+/)
+    .filter((word) => /docs\/runs\/|\.sz\/contracts\//.test(word) && !/^[a-z]+:\/\//i.test(word))
+    .map((word) => word.replace(/[가-힣.,;:!?]+$/, '').replace(/^~(?=\/)/, homedir()));
+}
+/** Whether a path is there, read against the repository (unknown when the record is read with no folder). */
 const there = (path: string, root: string | undefined): boolean | null => {
   if (root === undefined) return null;
   const full = isAbsolute(path) ? path : resolve(root, path);
@@ -64,8 +75,9 @@ function rows(body: string): { line: number; cells: string[] }[] {
       header = true;
       continue;
     }
-    const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
-    if (cells.every((cell) => /^:?-{3,}:?$/.test(cell))) continue;
+    // A pipe written as \\| belongs to its cell.
+    const cells = line.replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+    if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
     if (header) {
       header = false;
       continue;
@@ -115,12 +127,12 @@ export function readRecord(markdown: string, day: string, root?: string): Evolve
   // A run or the owner's words behind it.
   const failure = body('## 실패 기록');
   if (failure !== undefined) {
-    const paths = [...failure.matchAll(PATH)].map((m) => m[0].replace(/[.,;:]+$/, ''));
-    const shown = paths.filter((path) => there(path, root) !== false);
-    if (!OWNERS_WORDS.test(failure) && shown.length === 0) {
-      if (paths.length > 0) problems.push(`## 실패 기록 names ${paths.join(', ')}, and ${paths.length === 1 ? 'it is not' : 'none of them is'} there: a rule is taken only after a run showed it missing`);
-      else problems.push('## 실패 기록 names no run and no words: a rule is taken only after a run showed it missing (docs/runs/..., .sz/contracts/..., or 주인: "..." (YYYY-MM-DD))');
-    }
+    const paths = pathsIn(failure);
+    // Every path named has to be there: a made-up run beside a real one is still made up.
+    const missing = paths.filter((path) => there(path, root) === false);
+    for (const path of missing) problems.push(`## 실패 기록 names ${path}, and it is not there`);
+    if (!OWNERS_WORDS.test(failure) && paths.length === 0)
+      problems.push('## 실패 기록 names no run and no words: a rule is taken only after a run showed it missing (docs/runs/..., .sz/contracts/..., or 주인: "..." (YYYY-MM-DD))');
   }
 
   // The sources.
@@ -129,7 +141,11 @@ export function readRecord(markdown: string, day: string, root?: string): Evolve
   let inWindow = 0;
   const sourcesBody = body('## 자료');
   if (sourcesBody !== undefined) {
-    for (const { cells } of rows(sourcesBody)) {
+    const table = rows(sourcesBody);
+    // A source is a row of the table: one written as a line of prose is not held to the window.
+    for (const line of sourcesBody.split(/\r?\n/)) if (!line.trim().startsWith('|') && /https?:\/\//.test(line)) problems.push(`## 자료 names an address outside its table ("${line.trim().slice(0, 60)}"): a source is a row of the table, so that its kind and its date are read`);
+    if (table.length === 0 && !/없다|없음/.test(sourcesBody)) problems.push('## 자료 has no row: write the sources as a table (record.md), or say there is none and why');
+    for (const { cells } of table) {
       total++;
       const name = `자료 ${cells[0] || total}`;
       if (cells.length !== 6) {
