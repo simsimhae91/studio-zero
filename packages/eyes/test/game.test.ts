@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GAME_PAGE, GAME_SECTIONS, readGamePage, renderGamePage } from '../src/game.ts';
+import { IMAGE_SIZES } from '../src/image.ts';
 
 const root = new URL('../../../', import.meta.url);
 const skill = (name: string): string => readFileSync(new URL('plugin/skills/' + name, root), 'utf8');
@@ -186,7 +187,14 @@ test('the dive, the plan of the screens and the drawing each know what differs f
   assert.match(drawn, /`sz-eyes film steam:<app id>` keeps the store's first film/);
   assert.match(drawn, /`sz-eyes film steam:<id>\[#<n>\] --at <seconds>` cuts each into frames in order/);
   assert.match(drawn, /how tall the player's figure stands as a share of the screen's height; how much of the screen the game's words and controls take, and where/);
-  assert.match(drawn, /`sz-eyes refs add --file <sheet> --kind "<kind of game> <moment> \(프레임\)" --link "https:\/\/store\.steampowered\.com\/app\/<id>\/#film-<n>-<seconds>s" …`\. Each moment gets an address of its own/);
+  assert.match(drawn, /write what its frames show and the figures you measured to a file, then `sz-eyes refs add --file <sheet> --kind "<kind of game> <moment> \(프레임\)" --product "<the game>" --what "<the moment, in one line>" --link "https:\/\/store\.steampowered\.com\/app\/<id>\/#film-<n>-<seconds>s" --notes <that file>`\. Each moment gets an address of its own/);
+  // What the page gives `refs add` and `image make` is what the commands take: every flag `refs add` refuses to go
+  // without, and a size from the list `image make` holds.
+  const filed = /`(sz-eyes refs add --file [^`]+)`/.exec(drawn)![1]!;
+  for (const flag of ['--kind', '--product', '--what', '--link', '--notes']) assert.ok(filed.includes(`${flag} `), flag);
+  const made = /`sz-eyes image make [^`]+ --size (\S+)` \(it takes ([^;]+);/.exec(drawn)!;
+  assert.ok((IMAGE_SIZES as readonly string[]).includes(made[1]!), made[1]);
+  assert.deepEqual(made[2]!.split(/, | or /), [...IMAGE_SIZES]);
   assert.match(drawn, /\*\*The screen is the field, and the choice is in it\.\*\*[^\n]+No app bar, no page title, no row of cards or panel under the scene/);
   assert.match(drawn, /in a walk of its own so that the timings above stay as they are[^\n]+\n\n```\nsz-eyes web do "<the play scene's address>" --size <size> --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "shot:rest-0" --step "run:1500" --step "shot:rest-1500" --step "film:rest=1000" --step "<the first decision>" --step "film:core=1000"/);
   assert.match(drawn, /The two pictures at rest being the same file \(`cmp -s`\) is a still scene\. The rest film is for a figure beside the reference's at rest, measured the same way, and not the test of stillness/);

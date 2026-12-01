@@ -2197,6 +2197,11 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   // References are watched as play, frame by frame (2026-12-01: a board of five store stills, and the owner: "실제 게임
   // 레퍼런스를 프레임단위로 확인해보는게 필요하겠어요").
   assert.match(prompt('refs'), /Load the `sz:game` skill to learn where its folder is, and do “The board of scenes” of `scene\.md` there, and only that: a designer beside you does the rest/);
+  // It says where its references came from, and is not asked which app libraries answered.
+  assert.match(prompt('refs'), /Return the primary reference, the kinds of scene the board covers, and where its references came from \(the games' films through `sz-eyes film`, the library, and Mobbin or Refero only for a phone app's own page\)\.$/);
+  assert.doesNotMatch(prompt('refs'), /Mobbin, Refero, or the library only/);
+  const board = ran.calls.find((c) => c.label === 'refs') as unknown as { schema: { properties: { tools: { description: string } } } };
+  assert.match(board.schema.properties.tools.description, /^where the references came from: "film"/);
   assert.match(prompt('refs'), /The product is a game: the board is of games watched as play, frame by frame, as `scene\.md` of the `sz:game` skill says under “The board of scenes” \(`sz-eyes film steam:<app id>`, three moments of play cut with `--at`, each sheet filed into the library and its path and measured figures written in `refs\.md`; a store still is a palette only\)/);
   assert.match(prompt('design'), /Load the `sz:game` skill and read `scene\.md` beside it whole: that is the whole stage\. Follow it by yourself: start no other agent/);
   assert.match(prompt('design'), /The product is a game: `scene\.md` of the `sz:game` skill is its whole drawing stage\.[^\n]+What the owner decides on is the play scene, played: one whole loop on the page’s real rules[^\n]+and showing the five things `scene\.md` says a scene must show/);
@@ -2307,6 +2312,9 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
     for (const call of afterPlan(r.calls)) {
       looked++;
       assert.doesNotMatch(call.prompt.replaceAll(NOT_READ, ''), /sz:design|sz:taste|handbook/, call.label);
+      // A game on a computer is looked at at its own size by its builders and verifiers too, in the commands they copy.
+      // (Whoever plans is told to turn the plan's "phone size" into the game's own in the claims it writes.)
+      if (r !== phone && call.label !== 'plan') assert.doesNotMatch(call.prompt, /--size phone|(?<!measure )at phone size/, call.label);
     }
   assert.ok(looked >= 20, `${looked} prompts looked at`);
 

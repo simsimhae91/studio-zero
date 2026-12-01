@@ -42,7 +42,7 @@
 | 요구 → 플레이 체크포인트 표와 수리 뒤 영향 경로 재생(CEGame-Bench, §4.10.5, §4.11) | 이미 있다. `game/design.md`의 "From the page to the contract" 표가 페이지의 각 부분을 시간을 멈춘 flow 같은 claim으로 옮긴다. 수리자는 커밋 뒤 자기 변경이 닿는 다른 claim의 체크를 하나씩 돌려 `ranAlso`에 적는다. 다시 보는 쪽은 모든 flow를 각자의 복사본에서 돌린다. 같은 날 주인이 받아들인 `sz:evolve`의 규칙은 실행이 빠진 것을 보여 준 곳만 바꾸는 것인데, 이번 실행은 그런 실패를 보여 주지 않았다 |
 | `verify`의 3줄 규칙(§4.12) | 이미 있다. `verify/SKILL.md`의 마지막 줄(고치는 검증자는 검증을 멈춘 것이다), `sz:work`의 "A claim shown false a third time is not handed to another fix without the owner.", 수리자 프롬프트의 "whoever looks again runs all of them once, side by side on copies of their own". 같은 뜻을 한 번 더 쓰는 것은 주인이 지적한 무거움 그 자체다 |
 | 위 두 항목의 근거 자료 | 지시서가 든 `downloads/에이전트_게임개발_레퍼런스_2026-12-01.md`는 이 Mac에 없다(`~/Downloads`에는 지시서 파일만 있다). 두 항목을 넣지 않았으므로 그 인용은 이 기록의 근거로 쓰지 않았다 |
-| `FIRST`의 "phone size" 두 곳 치환(§4.10.2 b, c) | `GAME_TOLD`가 게임의 모든 에이전트에게 "wherever you are told to look or measure at phone size, look and measure at the size it is played at"라고 이미 말한다. 두 곳만 바꾸면 나머지 "phone size"와 어긋난다 |
+| `FIRST`의 "phone size" 두 곳 치환(§4.10.2 b, c) | 처음에는 넣지 않았다: `GAME_TOLD`가 "wherever you are told to look or measure at phone size, look and measure at the size it is played at"라고 말하고, 두 곳만 바꾸면 나머지와 어긋난다고 봤다. 틀린 판단이었다. 같은 문단에 `--size phone` 명령이 그대로 있어 에이전트가 베낄 수 있다. 답은 둘도 아니고 없음도 아니라 넷 모두다(9절 A) |
 | `handoff.md`의 11절을 `game/`에 복제 | 지시서와 같은 판단이다. `frame.md`가 `../design/references/handoff.md`의 형식 절만 상대 경로로 가리킨다. 게임 기획자는 `sz:design` 스킬을 로드하지 않는다(로드하면 그 SKILL.md 본문이 맥락에 들어간다) |
 | 계약 표 변경(§4.6.1) | 지시서와 같은 판단이다. 셋째 행이 이미 숫자와 목표를 `sim`의 claim으로 삼는다 |
 
@@ -110,6 +110,17 @@
 - 게이트 수(다섯)가 너무 많거나 적은지는 실행이 말한다. 여섯째가 필요해 보이면 그때 적는다.
 - 주인의 Codex는 12:15에 갱신된 `d421fec` 복사본을 쓴다. 이 브랜치는 병합하고 `codex plugin add sz@studio-zero`를 다시 해야 닿는다. 복사본은 건드리지 않았다.
 - 이 브랜치는 `game-frames`(원격에 올리지 않았던 여섯 커밋) 위에 있다. 이 브랜치를 올리면 그 커밋들도 함께 올라간다.
+
+## 9. 푸시 뒤 주인이 가져온 네 가지(A~D)
+
+주인: "이거 확인하고 맞으면 수정을 아니라면 반론을." 넷을 코드에 대어 보고 고쳤다(`same.mjs` 0, 테스트로 고정).
+
+| # | 지적 | 확인 | 한 것 |
+|---|---|---|---|
+| A | 빌더·검증자 프롬프트에 `phone size`와 `--size phone`이 네 곳(964 `WRITE_FLOWS`, 975 `AS_DRAWN`, 988 `BESIDE_DRAWING`, 993 `FIRST`) | 맞다. 나머지 `phone` 언급은 이미 게임 분기가 있거나 계획자·앱 쪽에만 간다 | 다섯 군데(993에 둘)를 `measuredAt()`과 `--size ${GAME \|\| 'phone'}`로. 테스트: 컴퓨터 게임의 계획자 뒤 모든 프롬프트에 `--size phone`과 "at phone size"(`GAME_TOLD`의 그 문장 말고)가 없다. 한 곳을 되돌리자 `build:m1`에서 실패했다 |
+| B | 보드 프롬프트 끝줄이 게임에도 "Mobbin, Refero, or the library only"를 묻는다 | 맞다. 결과 스키마의 `tools` 설명도 같았다 | 게임은 "where its references came from (the games' films …, the library, and Mobbin or Refero only for a phone app's own page)"를 돌려주고, 스키마도 `BOARD_GAME`으로 |
+| C | `scene.md`의 `refs add`에 `--product`, `--what`, `--notes`가 없다 | 맞다. "…"로 줄여 둔 그 셋을 `refs.ts`가 요구한다. 거절 메시지가 필요한 인자를 알려 주므로 한 번 다시 부르면 되지만, 노트 파일을 쓰는 단계가 `game-frames`의 줄을 옮기며 빠졌다 | 노트 파일을 쓰고 다섯 인자를 다 적은 명령으로. 테스트는 그 명령에 `refs add`가 거절하는 인자 다섯이 다 있는지 본다 |
+| D | `image make --size`는 여섯 크기만 받아 예시 1536x1024가 거절된다 | 반만 맞다. 여섯 크기만 받는 것은 맞지만 `scene.md`에는 1536x1024 예시가 없고 `[--size WxH]` 자리표시만 있었다. 틀린 크기는 여섯을 알려 주는 오류로 한 번 다시 부르게 할 뿐 멈추지 않는다. 그래도 인물을 나란히 그리려면 넓은 크기가 필요하고 페이지가 그것을 말할 수 있다 | `--size 1600x900`과 여섯 크기를 적었다. 테스트는 `image.ts`의 목록과 페이지의 목록이 같은지 본다 |
 
 ## 인용 규칙
 
