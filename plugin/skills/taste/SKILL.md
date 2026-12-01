@@ -1,7 +1,7 @@
 ---
 name: taste
 user-invocable: false
-description: Use when building or changing anything a person looks at (a screen, a page, a game's interface) in a product that is being made from scratch or that asks for a design pass. How a screen is put together so that it reads as made for its subject and not as generated: one idea, one figure, one hero, real things on the first screen. Not for a product that has its own design system unless the owner asks.
+description: Use when building or changing anything a person looks at (a screen, a page) in a product that is being made from scratch or that asks for a design pass. How a screen is put together so that it reads as made for its subject and not as generated: one idea, one figure, one hero, real things on the first screen. Not for a game (its scene is sz:game's), and not for a product that has its own design system unless the owner asks.
 ---
 
 # Taste: a screen made for its subject
@@ -14,7 +14,6 @@ What this owner has said they want of this product (`.sz/owner.md`, written from
 
 - **A product made from scratch here:** all of it. Read the handbook for the kind of product before the first screen: `references/handbook-phone.md` (a phone app, a mini-app in a web view) or `references/handbook-web.md` (a web page or tool).
 - **A product that already has its own design system** (brought in, or the owner's own): its design is its own. Follow it. From this skill take only the last section below, and only as questions to ask of your change.
-- **A game:** the handbook's rules about type and text apply to its interface (menus, HUD, results); what is on the playfield is the game's own.
 
 ## The handbook in six lines
 

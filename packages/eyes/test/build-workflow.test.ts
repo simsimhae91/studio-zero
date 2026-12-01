@@ -2192,12 +2192,15 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   // Everyone after the plan is told, with the size.
   const told = /This product is a game, played on a computer: wherever you are told to look or measure at phone size, look and measure at the size it is played at \(`--size desktop`\)\. Load the `sz:game` skill: [^\n]+`design\.md` beside it says what the plan of a game holds \(`\.sz\/plan\/game\.md`\)/;
   for (const label of ['screens', 'refs', 'design', 'sweep:design']) assert.match(prompt(label), told, label);
-  assert.match(prompt('screens'), /The product is a game: the section "A game" of `handoff\.md` comes before everything else in it\. Write `\.sz\/plan\/game\.md` first[^\n]+run `sz-eyes game page` until it says the page is whole; then the frame, then the screens, the play scene first/);
+  assert.match(prompt('screens'), /Load the `sz:game` skill with the Skill tool to learn where its folder is, and read `frame\.md` there whole: that file is what you follow, and it says which sections of `\.\.\/design\/references\/handoff\.md` \(from that folder\) give the format of the frame and of a screen's file/);
+  assert.match(prompt('screens'), /The product is a game: write `\.sz\/plan\/game\.md` first, as `design\.md` of the `sz:game` skill says, and run `sz-eyes game page` until it says the page is whole; then the frame as `frame\.md` beside it says, then the screens, the play scene first/);
   // References are watched as play, frame by frame (2026-12-01: a board of five store stills, and the owner: "실제 게임
   // 레퍼런스를 프레임단위로 확인해보는게 필요하겠어요").
-  assert.match(prompt('refs'), /The product is a game: the board is of games watched as play, frame by frame, as the section "A game" of `sz:design` says \(`sz-eyes film steam:<app id>`, three moments of play cut with `--at`, each sheet filed into the library and its path and measured figures written in `refs\.md`; a store still is a palette only\)/);
-  assert.match(prompt('design'), /The product is a game: the section "A game" of `sz:design` says what differs\.[^\n]+What the owner decides on is the play scene, played: one whole loop on the page’s real rules/);
-  assert.match(prompt('design'), /The screen is the field \(no app bar, no page title, no panel of cards\), its figures as tall and its words as much of the screen as the reference’s frames measured\. Film its core action \(`film:core=1000`, in a walk of its own from the same seed\)/);
+  assert.match(prompt('refs'), /Load the `sz:game` skill to learn where its folder is, and do “The board of scenes” of `scene\.md` there, and only that: a designer beside you does the rest/);
+  assert.match(prompt('refs'), /The product is a game: the board is of games watched as play, frame by frame, as `scene\.md` of the `sz:game` skill says under “The board of scenes” \(`sz-eyes film steam:<app id>`, three moments of play cut with `--at`, each sheet filed into the library and its path and measured figures written in `refs\.md`; a store still is a palette only\)/);
+  assert.match(prompt('design'), /Load the `sz:game` skill and read `scene\.md` beside it whole: that is the whole stage\. Follow it by yourself: start no other agent/);
+  assert.match(prompt('design'), /The product is a game: `scene\.md` of the `sz:game` skill is its whole drawing stage\.[^\n]+What the owner decides on is the play scene, played: one whole loop on the page’s real rules[^\n]+and showing the five things `scene\.md` says a scene must show/);
+  assert.match(prompt('design'), /The screen is the field \(no app bar, no page title, no panel of cards\), its figures as tall and its words as much of the screen as the reference’s frames measured \(or as the owner said\)\. Film its core action \(`film:core=1000`, in a walk of its own from the same seed\)/);
   assert.match(prompt('refs'), /Where `sz-eyes film` cannot reach the store or the library from where you run, write in `refs\.md` that the films could not be fetched and why/);
 
   // Measured as a game: at its size, no background asked, and played once with the time held.
@@ -2212,7 +2215,13 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   assert.match(sweep, /walk it a second time from the same seed without the decision and compare the two states at the end: a clock that ticks is not a loop that was played/);
   assert.match(sweep, /Where `window\.__game` does not answer, the `expect:` fails, or the decision changed nothing, the prototype cannot be played: return that as a finding on the play scene/);
   // Whoever measures films the loop too, and a board made of stills is a finding.
-  assert.match(sweep, /Then film the core action in a walk of its own from the same seed, so that the walk above keeps its timings: `sz-eyes web do "<that address>" --size desktop --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "<the first decision>" --step "film:core=1000" --json`/);
+  assert.match(sweep, /Then, in a walk of its own from the same seed so that the walk above keeps its timings, two pictures at rest and a film of the core action: `sz-eyes web do "<that address>" --size desktop --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "shot:rest-0" --step "run:1500" --step "shot:rest-1500" --step "<the first decision>" --step "film:core=1000" --out <a fresh temporary folder> --json`/);
+  // Whoever measures, who drew nothing, looks for the five things a scene must show: each failure is a finding.
+  assert.match(sweep, /Then look at the pictures as a player would, against the five things `scene\.md` of `sz:game` says a scene must show, and return each that fails as a finding on its screen, with what you saw and on which picture: a bar, a panel or a row of flat boxes laid over or under the field[^\n]+\(1; a card dealt to a hand on the table is a thing of the game\); where the plan has figures, two on `#CAST` you cannot tell apart without their colour, no `#CAST` at all, or two figures in one spot in the picture at rest \(2\)[^\n]+the two pictures at rest the same file, by `cmp -s` \(5\)\. Return the path/);
+  // Stillness is not read off the film's figures: measured at 160 by 90, a breath or a lamp hardly shows there.
+  assert.doesNotMatch(sweep, /hardly changes|film:rest/);
+  // The cast's sheet is measured with the rest of the drawing.
+  assert.match(sweep, /Then add the lines of the drawings at their limits that `\.sz\/design\/screens\.txt` has beyond those, and the cast's sheet `#CAST` where it has one\./);
   assert.match(sweep, /Read `\.sz\/design\/refs\.md`: where it names no sheet of a reference's frames that is there on disk \(the board was made from stills\), that is a finding on the play scene too, "the references were not watched as play"/);
   assert.match(sweep, /Return the path of the prototype's film sheet and of the reference's beside it/);
   assert.match(sweep, /\n5\. If there is no contract `design` yet[\s\S]+--claim "screens\|<every screen of the plan is in the prototype, none is cut off at the size the game is played at, and the play scene plays one loop>\|command:<the sweep command as you ran it>"/);
@@ -2264,6 +2273,20 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   assert.match(builder, /A game has no theme to choose: the drawing is at `file:\/\/\$PWD\/\.sz\/design\/prototype\.html`/);
   assert.doesNotMatch(builder, /Carry the background, text colour and brand of that theme/);
   assert.match(first.calls.find((c) => c.label === 'verify:m1')!.prompt, told);
+  assert.match(builder, /a sheet of the drawing's own parts is not a screen of the product, and neither is the sheet of the cast, `#CAST`\)/);
+  const verifiers = first.calls.filter((c) => c.label.startsWith('verify:m1')).map((c) => c.prompt).join('\n');
+  assert.match(verifiers, /Its pictures are the canonical set for that address\. The sheet of the cast \(`#CAST`\) is the drawing's own, not a screen of the product: it is not looked for in what was built\./);
+
+  // A claim shown false is mended, and a second milestone is built, both as a game.
+  const later = await run(args, {
+    plan: () => ({ mode: 'extend', summary: 's', game: 'desktop', milestones: [{ id: 'm1', title: 't1', builds: 'b', claims: [claim('one'), claim('two')] }, { id: 'm2', title: 't2', builds: 'b', claims: [claim('one'), claim('two')] }] }),
+    build: built,
+    verify: ({ label }: Call) => (label === 'verify:m1' ? { proven: ['one'], refuted: [{ id: 'two', fact: '합계가 0' }], unchecked: [] } : allProven()),
+    fix: () => ({ fixed: ['two'] }),
+    close: closed,
+  });
+  assert.ok(['fix:m1:1', 'build:m2'].every((label) => later.calls.some((c) => c.label === label)), labels(later.calls).join(' '));
+  assert.match(later.calls.find((c) => c.label === 'build:m2')!.prompt, /4\. Build the milestone\. For anything a person looks at, read `scene\.md` of `sz:game` first; and where the scene was drawn before it was built/);
 
   // A game for a phone is measured at a phone's size, and is still a game.
   const phone = await run(args, drawing({ plan: () => ({ ...needed(), game: 'phone' }) }));
@@ -2272,10 +2295,25 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   assert.match(phoneSweep, /--size phone --out \.sz\/design\/shots --prototype --theme-by game`/);
   assert.match(phone.logs.find((l) => /^DESIGN READY/.test(l))!, /all 3 hold at phone size, and the play scene plays one loop$/);
 
+  // A game's agents are not sent to the web's drawing skills. Past the plan's first call, which does not know yet
+  // that the product is a game, every prompt names `sz:design`, `sz:taste` or a handbook only in the one sentence that
+  // says they are not read. (2026-12-01: the designer of a flooded harbour read both and the web handbook, and drew an
+  // app bar over the sea, three cards under it and a receipt alone on an empty harbour.)
+  const NOT_READ = "`sz:design` and `sz:taste` are how an app's screens are drawn, and are not read for this product.";
+  for (const label of ['screens', 'refs', 'design', 'sweep:design']) assert.ok(prompt(label).includes(NOT_READ), label);
+  const afterPlan = (calls: { label: string; prompt: string }[]) => calls.filter((call, n) => !(call.label === 'plan' && !calls.slice(0, n).some((c) => c.label !== 'plan')));
+  let looked = 0;
+  for (const r of [ran, approved, mended, again, first, phone, later])
+    for (const call of afterPlan(r.calls)) {
+      looked++;
+      assert.doesNotMatch(call.prompt.replaceAll(NOT_READ, ''), /sz:design|sz:taste|handbook/, call.label);
+    }
+  assert.ok(looked >= 20, `${looked} prompts looked at`);
+
   // Anything else is told none of it and measured as before; a word the run does not know is not a game.
   for (const plan of [needed, () => ({ ...needed(), game: 'console' })]) {
     const app = await run({ request: '다이어트 배틀 앱' }, drawing({ plan }));
-    for (const call of app.calls) assert.doesNotMatch(call.prompt, /This product is a game|The product is a game|--theme-by game|forty minutes|Change nothing else in the plan|film:core|sz-eyes film/, call.label);
+    for (const call of app.calls) assert.doesNotMatch(call.prompt, /This product is a game|The product is a game|--theme-by game|forty minutes|Change nothing else in the plan|film:core|film:rest|sz-eyes film|scene\.md|#CAST|[Aa]seprite/, call.label);
     const measured = app.calls.find((c) => c.label === 'sweep:design')!.prompt;
     assert.match(measured, /\n4\. If there is no contract `design` yet[\s\S]+at phone size and at its limits>\|command:/);
     assert.doesNotMatch(measured, /\n5\. /);

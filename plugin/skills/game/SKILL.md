@@ -1,14 +1,14 @@
 ---
 name: game
 user-invocable: false
-description: Use when planning, building or changing a game (a web game first), or anything whose screen moves by itself and means something by it (a timer, a simulation, an animation that carries a result). What a game's plan holds before anything is drawn (its loop, where its depth comes from, its content and numbers, its feedback), how to build it so that it can be asked what it is doing and answers the same every time, how its rules and its balance are proven, and what stays the owner's to judge.
+description: Use when planning, building or changing a game (a web game first), or anything whose screen moves by itself and means something by it (a timer, a simulation, an animation that carries a result). What a game's plan holds before anything is drawn (its loop, where its depth comes from, its content and numbers, its feedback), how its scene is drawn and what it must show before its owner sees it, how to build it so that it can be asked what it is doing and answers the same every time, how its rules and its balance are proven, and what stays the owner's to judge.
 ---
 
 # Game: make it say what it is doing, and hold its clock
 
 A picture cannot prove a game. A screenshot of a moving thing is one frame of thousands, and a model looking at it cannot tell a rule that works from one that looks as if it does. What can be proven is state: the score after three seconds, where the piece is after the key was held half a second, that the game is over when the last life is gone. So a game made here is built to be asked, and its time is held while it is asked.
 
-**Planning a game** (a new one, or a new system in one that exists): read `design.md` beside this file first, whole. It says what a game's plan holds (`.sz/plan/game.md`) and how each part of it is shown. A request to make a game is a request for a new product: it is sized, asked about and built as `sz:work` says for its largest lane (ask the owner what only they can say, the plan of the game, the play scene put before them, nothing built before their word), and this skill is what differs for a game. The rest of this page is for whoever builds and proves it.
+**Planning a game** (a new one, or a new system in one that exists): read `design.md` beside this file first, whole. It says what a game's plan holds (`.sz/plan/game.md`) and how each part of it is shown. A request to make a game is a request for a new product: it is sized, asked about and built as `sz:work` says for its largest lane (ask the owner what only they can say, the plan of the game, the play scene put before them, nothing built before their word), and this skill is what differs for a game. Its frame is planned as `frame.md` beside this file says, and its scene is drawn, played and measured as `scene.md` says: those two take the place of `sz:design` and `sz:taste`, which are how an app's screens are drawn and are not read for a game. Where it is drawn in pixels and Aseprite is on the machine, its art is `.aseprite` files and the sheets exported from them, never pixels written in code (`scene.md`, "When it is drawn in pixels"). The rest of this page is for whoever builds and proves it.
 
 ## Build it so that it can be asked
 

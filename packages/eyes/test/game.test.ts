@@ -10,7 +10,7 @@
 // docs/decisions/2026-12-01-game-design.md.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -163,39 +163,116 @@ test('the dive, the plan of the screens and the drawing each know what differs f
   assert.match(dive, /what could not be \*\*shown\*\* on this machine the last time it was tried/);
   assert.match(dive, /that is what is carried, never its machine/);
 
-  const handoff = skill('design/references/handoff.md');
-  const game = handoff.split('## A game: its rules before its screens')[1]!.split('\n## ')[0]!;
-  assert.ok(handoff.indexOf('## A game: its rules before its screens') < handoff.indexOf('## `.sz/plan/frame.md`'), 'a planner reads it before the frame');
+  // A game's frame and scene are planned and drawn by pages of sz:game, not by sections inside the web's skills.
+  const game = skill('game/frame.md');
+  assert.match(game, /in the format of `\.\.\/design\/references\/handoff\.md` \(from this skill's folder\): its sections `\.sz\/plan\/frame\.md`, `\.sz\/plan\/screens\/<NN>-<id>\.md` and "What is not written", and nothing above them/);
+  assert.match(skill('design/references/handoff.md'), /^## `\.sz\/plan\/frame\.md`: written first[\s\S]+^## `\.sz\/plan\/screens\/<NN>-<id>\.md`[\s\S]+^## What is not written$/m);
   assert.match(game, /write `\.sz\/plan\/game\.md` as it says[^\n]+Run `sz-eyes game page` until it says the page is whole/);
   assert.match(game, /Section 1 ends with a line `플레이: desktop` or `플레이: phone`/);
   assert.match(game, /Section 7 lists the play scene first/);
   assert.match(game, /what that loop must have changed in what the game reports \(a figure of `window\.__game\.state\(\)`, with its value: whoever measures the prototype asks for exactly that\)/);
 
-  const design = skill('design/SKILL.md');
-  const drawn = design.split('\n## A game\n')[1]!.split('\n## ')[0]!;
-  assert.match(drawn, /what its owner decides on is the play scene, played/);
-  assert.match(drawn, /where the two compete for your time, the rules come first/);
-  assert.match(drawn, /it is not also drawn for a phone, and each screen is shown alone at its address at that width/);
-  assert.match(drawn, /No row of themes and no main-button colour to press, and the rule about a white or grey default background is not asked of a game/);
-  assert.match(drawn, /--size <desktop\|phone> --out \.sz\/design\/shots --prototype --theme-by game`/);
+  const drawn = skill('game/scene.md');
+  assert.match(drawn, /It is a game's whole drawing stage: `sz:design` and `sz:taste` are how an app's screens are drawn \(their parts, their themes, their handbooks\), and nothing of them is read for a game\./);
+  assert.match(drawn, /The play scene first: one whole loop on the page's real rules/);
+  assert.match(drawn, /Where the rules and the look compete for your time, the rules come first/);
+  assert.match(drawn, /Each state has its id as an address \(`prototype\.html#PL-01`\) that shows it alone, at the game's size/);
+  assert.match(drawn, /the game is not also drawn for the other one, and it does not scroll/);
+  assert.doesNotMatch(drawn, /주 버튼 색|data-theme|\?t=|handbook-/, 'nothing of an app\'s themes or handbooks is restated to be set aside');
+  assert.match(drawn, /--size <desktop\|phone> --out \.sz\/design\/shots --prototype --theme-by game/);
   assert.match(drawn, /--clock --step "read:seeded=window\.__game\.seed\(1\)" --step "read:start=window\.__game\.state\(\)" --step "shot:at-0"/);
   // References are watched as play, frame by frame, and the prototype's core action is filmed the same way beside them.
-  assert.match(drawn, /\*\*References are watched as play, frame by frame\.\*\* A still from a store page shows a palette, and nothing of how a game moves/);
+  assert.match(drawn, /## The board of scenes, watched as play\n\n[^\n]+A still from a store page shows a palette, and nothing of how a game moves/);
   assert.match(drawn, /`sz-eyes film steam:<app id>` keeps the store's first film/);
   assert.match(drawn, /`sz-eyes film steam:<id>\[#<n>\] --at <seconds>` cuts each into frames in order/);
   assert.match(drawn, /how tall the player's figure stands as a share of the screen's height; how much of the screen the game's words and controls take, and where/);
   assert.match(drawn, /`sz-eyes refs add --file <sheet> --kind "<kind of game> <moment> \(프레임\)" --link "https:\/\/store\.steampowered\.com\/app\/<id>\/#film-<n>-<seconds>s" …`\. Each moment gets an address of its own/);
-  assert.match(drawn, /\*\*The screen is the field\.\*\* No app bar, no page title, no panel of cards under the scene/);
-  assert.match(drawn, /in a walk of its own so that the timings above stay as they are: `sz-eyes web do "<the play scene's address>" --size <size> --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "<the first decision>" --step "film:core=1000"/);
-  // For a game, measured proportions and timings are values taken: the rule of step 2 is said not to hold for them.
-  assert.match(drawn, /What is measured on its frames is taken as values, and this is where a game parts from step 2's rule that a value never comes from the reference/);
+  assert.match(drawn, /\*\*The screen is the field, and the choice is in it\.\*\*[^\n]+No app bar, no page title, no row of cards or panel under the scene/);
+  assert.match(drawn, /in a walk of its own so that the timings above stay as they are[^\n]+\n\n```\nsz-eyes web do "<the play scene's address>" --size <size> --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "shot:rest-0" --step "run:1500" --step "shot:rest-1500" --step "film:rest=1000" --step "<the first decision>" --step "film:core=1000"/);
+  assert.match(drawn, /The two pictures at rest being the same file \(`cmp -s`\) is a still scene\. The rest film is for a figure beside the reference's at rest, measured the same way, and not the test of stillness/);
+  // A designer whose plan stops coming says so, as one drawing an app's screens does.
+  assert.match(drawn, /If nothing new has come for twenty minutes, planning has failed: stop waiting, and say in what you return which states of the frame never came\./);
+  assert.match(drawn, /What is measured on its frames is taken as values: how tall its figures stand/);
   assert.match(drawn, /under 레퍼런스와 프레임으로 견준 것, each difference as two figures/);
   // The size of figures is read off the reference, not taken from one owner's word about another game.
-  assert.doesNotMatch(drawn, /What the eye lands on first is the figures and the field, at the size the owner will see them/);
-  assert.match(drawn, /How tall the figures stand against the screen is read off the reference's frames \(below\), not chosen/);
+  assert.doesNotMatch(drawn, /What the eye lands on first is the figures and the field, at the size the owner will see them|a sixth of the field/);
+  assert.match(drawn, /How tall the figures stand is read off the primary reference's frames \(below\) or is the size the owner gave, and is written beside that figure in `direction\.md`; it is not chosen/);
   assert.match(drawn, /--step "expect:<what the play scene's file says the loop must have changed>"/);
+  // Five things a scene must show, each one looked for by whoever measures after the designer.
+  const five = [...drawn.matchAll(/^(\d)\. \*\*([^*]+)\*\*/gm)].filter((m) => drawn.indexOf(m[0]) < drawn.indexOf('## The board of scenes')).map((m) => m[2]);
+  assert.deepEqual(five, ['The screen is the field, and the choice is in it.', 'The cast is told apart before it is coloured.', 'One scale, read off the reference.', 'Every state stands in the world.', 'It moves, and the loop moves it.']);
+  assert.match(drawn, /Where the game has figures, one drawing, `#CAST`, at the game's size: every figure of the plan side by side at one scale, with the colour taken out \(`filter: grayscale\(1\)`\)/);
 
   // Whoever plans in a session, and whoever verifies, are pointed at the same pages.
   assert.match(skill('work/SKILL.md'), /\*\*A game is planned from its rules\.\*\*[^\n]+`\.sz\/plan\/game\.md`[^\n]+`sz-eyes game page`/);
   assert.match(skill('verify/SKILL.md'), /a claim about its balance is shown by the game's own `sim` command/);
+});
+
+// 2026-12-01, the harbour game of the owner's own run: given `$sz:game` in a session (on Codex, with no workflow), its
+// designer went from `sz:work` to `sz:design`, `sz:taste` and the web handbook, and drew an app bar over the sea,
+// three cards under it and a receipt alone on an empty harbour. The routing is in the skills themselves, so a session
+// that reads them is sent where the workflow's agents are: a game's scene by `scene.md`, nothing of a game in the web's.
+test('a game is sent to its own pages by the skills themselves, and the web\'s drawing skills hold no rule of a game', () => {
+  const body = (text: string): string => text.replace(/^---\n[\s\S]*?\n---\n/, '');
+  for (const name of ['design/SKILL.md', 'design/references/handoff.md', 'taste/SKILL.md', 'taste/references/handbook-phone.md', 'taste/references/handbook-web.md'])
+    assert.doesNotMatch(body(skill(name)), /^#+ [^\n]*game|^- \*\*A game|sz:game|game\.md|play scene|플레이:|window\.__game/im, name);
+  // Their descriptions are what a session chooses a skill by: each sends a game away.
+  assert.match(skill('design/SKILL.md'), /^description: [^\n]+, and not for a game \(its frame and its scene are sz:game's\)\.$/m);
+  assert.match(skill('taste/SKILL.md'), /^description: Use when building or changing anything a person looks at \(a screen, a page\) [^\n]+Not for a game \(its scene is sz:game's\)/m);
+  assert.match(skill('game/SKILL.md'), /^description: [^\n]+how its scene is drawn and what it must show before its owner sees it/m);
+  assert.match(skill('game/SKILL.md'), /Its frame is planned as `frame\.md` beside this file says, and its scene is drawn, played and measured as `scene\.md` says: those two take the place of `sz:design` and `sz:taste`, which are how an app's screens are drawn and are not read for a game\./);
+  const work = skill('work/SKILL.md');
+  assert.match(work, /The paragraph above holds for a game with its own pages: its frame and screens are planned as `frame\.md` of `sz:game` says, and its board, its drawing and their measure are as its `scene\.md` says; `sz:design` and `sz:taste` are how an app's screens are drawn, and are not read for a game\./);
+  assert.match(work, /for a game, `scene\.md` of `sz:game` where these say `sz:taste`\)/);
+  // No page still points a game at a section that is no longer there.
+  for (const name of globSync('plugin/skills/**/*.md', { cwd: fileURLToPath(root) }))
+    assert.doesNotMatch(readFileSync(new URL(name, root), 'utf8'), /"A game"|section "A game|A game: its rules before its screens/, name);
+});
+
+// The owner bought Aseprite and asked for the figures to go through it ("aseprite도 안쓴거같고"). What `scene.md` tells
+// a designer to run is run here as written, on a cast Aseprite draws itself on an opaque ground, as a picture made
+// for a scene comes. Found only by running it: `sprite:resize{ size = …, method = … }` leaves a sprite of 1 by 1; a
+// `--script-param` given after `--script` reaches the script as nothing; and an opaque picture indexed before its
+// ground is cleared maps the ground to a colour of the figure, which trimming then cuts into. Aseprite answers 0 even
+// when it found no file, so each line is held to the file it writes.
+const ASEPRITE = [process.env.ASEPRITE, '/Applications/Aseprite.app/Contents/MacOS/aseprite', spawnSync('sh', ['-c', 'command -v aseprite'], { encoding: 'utf8' }).stdout.trim()].find((path) => path && existsSync(path));
+test('the Aseprite lines of scene.md run as written: a flat ground cleared, one shared palette, trimmed, brought to its pixel height, its poses as frames, its sheet and its gif', { skip: ASEPRITE ? false : 'Aseprite is not on this machine' }, () => {
+  const ase = ASEPRITE!;
+  const dir = mkdtempSync(join(tmpdir(), 'sz-aseprite-'));
+  for (const folder of ['assets/raw', 'assets/sheets', 'tools']) mkdirSync(join(dir, folder), { recursive: true });
+  copyFileSync(new URL('plugin/skills/game/pack.lua', root), join(dir, 'tools/pack.lua'));
+  writeFileSync(join(dir, 'assets/palette.gpl'), 'GIMP Palette\nName: harbour\n#\n  0   0   0\tclear\n 25  24  39\tink\n207  88  69\tcoat\n128 171 164\tmint\n230 210 170\tsand\n');
+  // The cast as one picture, 80 by 30 on a sand ground: one figure in two poses, a body and a head of its own colour.
+  writeFileSync(join(dir, 'cast.lua'), [
+    'local s = Sprite(80, 30, ColorMode.RGB)',
+    'local img = s.cels[1].image',
+    'local function box(x0, y0, x1, y1, r, g, b) for y = y0, y1 do for x = x0, x1 do img:drawPixel(x, y, app.pixelColor.rgba(r, g, b, 255)) end end end',
+    'box(0, 0, 79, 29, 232, 208, 168)',
+    'box(10, 8, 21, 27, 200, 90, 70); box(13, 3, 18, 9, 120, 170, 160)',
+    'box(51, 8, 62, 27, 200, 90, 70); box(55, 3, 60, 9, 120, 170, 160)',
+    's:saveAs(app.params.out)',
+  ].join('\n'));
+  const ran = (argv: string[], writes: string): void => {
+    const done = spawnSync(ase, argv, { cwd: dir, encoding: 'utf8', timeout: 60_000 });
+    assert.ok(done.status === 0 && existsSync(join(dir, writes)), `${argv.join(' ')}\n${done.stdout}${done.stderr}`);
+  };
+  ran(['-b', '--script-param', 'out=cast.png', '--script', 'cast.lua'], 'cast.png');
+  const scene = skill('game/scene.md');
+  const words = (line: string): string[] => line.replace('$ASE ', '').replaceAll('<name>', 'crew').replace('<pixel height>', '8').replace('<ms a frame>', '120').split(' ');
+  // Step 1: the two poses cut from the cast to numbered files.
+  const crop = /`(\$ASE -b cast\.png --crop <x>,<y>,<width>,<height> --save-as assets\/raw\/<name>\.png)`/.exec(scene)![1]!;
+  ran(words(crop.replace('<x>,<y>,<width>,<height>', '0,0,40,30').replace('<name>.png', '<name>1.png')), 'assets/raw/crew1.png');
+  ran(words(crop.replace('<x>,<y>,<width>,<height>', '41,0,39,30').replace('<name>.png', '<name>2.png')), 'assets/raw/crew2.png');
+  // Step 2: the three lines of its block, in order, the first given the first numbered picture.
+  const lines = scene.split('\n').map((line) => line.trim()).filter((line) => /^\$ASE -b (assets\/raw\/|--script-param)/.test(line));
+  assert.equal(lines.length, 3);
+  const writes = ['assets/raw/crew.aseprite', 'assets/sheets/crew.json', 'assets/sheets/crew.gif'];
+  lines.forEach((line, n) => ran(words(line.replace('in=assets/raw/<name>.png', 'in=assets/raw/<name>1.png')), writes[n]!));
+  const data = JSON.parse(readFileSync(join(dir, 'assets/sheets/crew.json'), 'utf8'));
+  assert.equal(data.meta.format, 'I8', 'indexed to the shared palette');
+  // Both poses are frames of one sprite, each at the step given.
+  assert.deepEqual(data.frames.map((f: { duration: number }) => f.duration), [120, 120]);
+  // The ground is cleared before the trim: the figure, head and body, is 12 by 25 and comes to 4 by 8.
+  assert.deepEqual(data.frames[0].sourceSize, { w: 4, h: 8 });
+  assert.ok(existsSync(join(dir, 'assets/sheets/crew.png')));
 });
