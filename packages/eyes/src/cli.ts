@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { parse } from './cli-args.ts';
+import { webLookCommand } from './web-look-command.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -35,7 +37,7 @@ import { saysDown, stacksOf, supabaseCommand } from './supabase.ts';
 import { Shown, brokenDuring, keptFor, ledgerProblem, recordShown, renderStanding, stampClosed, standing, standingSummary, mendLedger, STANDING_FILE } from './standing.ts';
 import { Felt, TrialFinding, TrialKind, Verdict, addAsk, addFinding, addNote, addPersona, latestTrial, newTrial, readTrial, renderTrial, setVerdict, unfinished, writeTrialPage, setCanary } from './trial.ts';
 import { planScreens, renderSweep, screensFromArgs, sweepWeb, type Screen } from './sweep.ts';
-import { SIZES, lookAtWeb, renderLook, renderWalk, walkWeb, type Size, SandboxError, closeBrowser, openBrowser } from './web.ts';
+import { SIZES, renderWalk, walkWeb, type Size, SandboxError, closeBrowser, openBrowser } from './web.ts';
 
 const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put what was seen on one page
 
@@ -425,21 +427,6 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
         it says so before codex starts (how many, and the image find that lists them) and goes on
 `;
 
-/** `--flag value` pairs and bare words, in order. A flag given twice is a list. */
-function parse(argv: string[], booleans: string[]): { words: string[]; flags: Map<string, string[]>; has: (name: string) => boolean; one: (name: string) => string | undefined; all: (name: string) => string[] } {
-  const words: string[] = [];
-  const flags = new Map<string, string[]>();
-  for (let i = 0; i < argv.length; i++) {
-    const word = argv[i]!;
-    if (!word.startsWith('-') || word === '-') {
-      words.push(word);
-      continue;
-    }
-    if (booleans.includes(word)) flags.set(word, ['true']);
-    else flags.set(word, [...(flags.get(word) ?? []), argv[++i] ?? '']);
-  }
-  return { words, flags, has: (name) => flags.has(name), one: (name) => flags.get(name)?.at(-1), all: (name) => flags.get(name) ?? [] };
-}
 
 const out = (text: string): void => void process.stdout.write(`${text}\n`);
 const baseName = (path: string): string => path.split('/').at(-1)!;
@@ -632,13 +619,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (area === 'web' && command === 'look') {
-    const a = parse(rest, ['--dark', '--house', '--json']);
-    const url = a.words[0];
-    if (!url) throw new EyesError('which page: sz-eyes web look <url>');
-    const size = (a.one('--size') ?? 'phone') as Size;
-    if (!(size in SIZES)) throw new EyesError(`--size is one of ${Object.keys(SIZES).join(', ')}`);
-    const look = await lookAtWeb(url, { size, dark: a.has('--dark'), house: a.has('--house'), ...(a.one('--wait') ? { waitFor: a.one('--wait')! } : {}), ...(a.one('--out') ? { out: resolve(a.one('--out')!) } : {}), ...(a.one('--name') ? { name: a.one('--name')! } : {}) });
-    out(a.has('--json') ? JSON.stringify(look, null, 2) : renderLook(look));
+    out(await webLookCommand(rest));
     return 0;
   }
   if (area === 'web' && command === 'sweep') {

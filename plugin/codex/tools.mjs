@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { BUILD_RUN_NAME, buildRunFile } from '../../packages/eyes/src/build-run.ts';
 import { standingClaims, supersededClaims } from '../hooks/frozen.mjs';
+import { workerBrowser } from './web-vm.mjs';
 import { electronTool, observeElectron } from './electron-vm.mjs';
 
 const plugin = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -150,7 +151,7 @@ function gitAccess(cwd, fs, writable) {
   }
 }
 
-function sandbox(cwd, scratch, role, contract, command, record, newFlows) {
+function sandbox(cwd, scratch, role, contract, command, record, newFlows, browser) {
   const contracts = contractsAt(cwd);
   const fs = new Map([
     [':minimal', 'read'],
@@ -256,7 +257,8 @@ function sandbox(cwd, scratch, role, contract, command, record, newFlows) {
     'permissions.sz-worker.network.domains={"localhost"="allow","127.0.0.1"="allow","[::1]"="allow"}',
   ];
   const env = {
-    PATH: join(plugin, 'bin') + ':' + dirname(process.execPath) + ':' + process.env.PATH,
+    PATH: [browser && join(plugin, 'codex/bin'), join(plugin, 'bin'), dirname(process.execPath), process.env.PATH].filter(Boolean).join(':'),
+    ...(browser && { SZ_WEB_LOOK_ENDPOINT: browser.endpoint }),
     HOME: process.env.HOME,
     TMPDIR: scratch,
     LANG: process.env.LANG || 'en_US.UTF-8',
@@ -318,6 +320,7 @@ async function serve() {
   const [cwd, role, contract, label, token] = process.argv.slice(2);
   runToken = token || '';
   const gui = typeof contract === 'string' && validId.test(contract) && ['build', 'start', 'verifier', 'arbiter', 'fix', 'mend'].includes(role);
+  let browser;
   const newFlows = new Set();
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'sz-command-')));
   try {
@@ -350,7 +353,8 @@ async function serve() {
               });
               if (r.status !== 0) throw new Error(r.stderr || 'shell guard failed');
             }
-            answer.result = await sandbox(cwd, scratch, role, contract, a.command, false, newFlows);
+            if (gui && process.platform === 'darwin') browser ??= await workerBrowser(cwd);
+            answer.result = await sandbox(cwd, scratch, role, contract, a.command, false, newFlows, browser);
           } else throw new Error('unknown tool or invalid arguments');
         } else answer.error = { code: -32601, message: 'unknown method' };
       } catch (e) {
@@ -359,6 +363,7 @@ async function serve() {
       process.stdout.write(JSON.stringify(answer) + '\n');
     }
   } finally {
+    await browser?.close();
     rmSync(scratch, { recursive: true, force: true });
   }
 }

@@ -74,6 +74,58 @@ test('builders cannot record verdicts or use owner or different-project override
     assert.equal(r.isError, true);
 });
 
+test('the Codex worker captures its local first screen with sz-eyes web look', {
+  skip: !process.env.SZ_TEST_CODEX_WEB_VM && 'set SZ_TEST_CODEX_WEB_VM=1 on a Mac with the local Tart VM',
+}, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-first-screen-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [result] = calls(root, 'build', shell(`node --input-type=module <<'JS'
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+
+const other = createServer((_req, res) => {
+  process.stderr.write('unexpected request to another local port');
+  process.exitCode = 1;
+  res.end('other port');
+});
+other.listen(0, '127.0.0.1');
+await once(other, 'listening');
+const server = createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  if (req.url === '/marker') return res.end('Local worker capture ' + server.address().port);
+  res.end('<title>First screen</title><h1></h1><img src="http://127.0.0.1:' + other.address().port +
+    '/not-the-product"><script>fetch("/marker").then(r=>r.text()).then(t=>document.querySelector("h1").textContent=t)</script>');
+});
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+try {
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const { stdout } = await promisify(execFile)('sz-eyes', [
+    'web', 'look', url, '--wait', 'Local worker capture', '--size', 'desktop', '--out', '.sz/evidence/triple', '--name', 'first', '--json',
+  ], { timeout: 300000 });
+  process.stdout.write(stdout);
+} catch (error) {
+  console.error(error.stderr || error.message);
+  process.exitCode = 1;
+} finally {
+  server.close();
+  other.close();
+}
+JS`));
+  assert.equal(result.isError, false, result.content[0].text);
+  const look = JSON.parse(result.content[0].text);
+  assert.equal(look.title, 'First screen');
+  assert.ok(look.texts.includes('Local worker capture ' + new URL(look.url).port));
+  const path = join(root, '.sz/evidence/triple/first-desktop.png');
+  assert.equal(look.screenshot, path);
+  const png = readFileSync(path);
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16), 1440);
+  assert.equal(png.readUInt32BE(20), 900);
+});
+
 test(
   'real Codex sandbox enforces the build / verify / fix / close boundary',
   {

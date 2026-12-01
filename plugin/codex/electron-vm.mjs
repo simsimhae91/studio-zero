@@ -31,7 +31,7 @@ export const electronTool = {
 async function guest(home, job, args, signal) {
   signal.throwIfAborted();
   return new Promise((ok, fail) => {
-    const p = spawn('/usr/bin/python3', [join(here, 'electron-guest.py'), home, job, ...args], {
+    const p = spawn('/usr/bin/python3', ['-B', join(here, 'electron-guest.py'), home, job, ...args], {
       cwd: here,
       env: { HOME: homedir(), PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', PYTHONUNBUFFERED: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -1,0 +1,7 @@
+#!/bin/sh
+codex_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ "$1" = web ] && [ "$2" = look ]; then
+  shift 2
+  exec node "$codex_dir/web-look.mjs" "$@"
+fi
+exec "$codex_dir/../bin/sz-eyes" "$@"
