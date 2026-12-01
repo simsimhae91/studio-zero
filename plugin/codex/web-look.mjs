@@ -12,8 +12,10 @@ try {
     if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
       return lookAtWeb(address, options);
     const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+    // URL.hostname includes IPv6 brackets; Chrome's proxy request contains ::1.
+    const host = url.hostname === '[::1]' ? '::1' : url.hostname;
     const browser = await chromium.connect(process.env.SZ_WEB_LOOK_ENDPOINT, {
-      exposeNetwork: url.hostname + ':' + port,
+      exposeNetwork: host + ':' + port,
       timeout: 240_000,
     });
     try {

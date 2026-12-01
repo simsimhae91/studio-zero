@@ -26,7 +26,7 @@ export async function workerBrowser(cwd) {
     if (request.method !== 'GET' || request.url !== path || request.headers.origin ||
         request.headers.upgrade?.toLowerCase() !== 'websocket' ||
         !/^[A-Za-z0-9+/]{22}==$/.test(key ?? '') ||
-        !/^(127\.0\.0\.1|localhost|\[::1\]):[1-9]\d{0,4}$/.test(target ?? '') ||
+        !/^(127\.0\.0\.1|localhost|::1):[1-9]\d{0,4}$/.test(target ?? '') ||
         Number(target.slice(target.lastIndexOf(':') + 1)) > 65535) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
