@@ -540,7 +540,8 @@ export async function doStep(page: Page, step: Step, patience = 10_000, more: { 
         value = await page.evaluate(rest);
       }
       if (!value) throw new Error(`not so: ${rest} (it is ${JSON.stringify(value)})`);
-    } else if (verb !== 'shot' && verb !== 'film') throw new Error(`no such step: ${verb}. Steps are tap, type, press, hold, wait, gone, see, read, expect, run, shot, go, film`);
+    } else if (verb === 'film') throw new Error('film: films a page with its time held, and is a step of sz-eyes web do only');
+    else if (verb !== 'shot') throw new Error(`no such step: ${verb}. Steps are tap, type, press, hold, wait, gone, see, read, expect, run, shot, go, and film in web do`);
     return null;
   } catch (err) {
     const said = (err instanceof Error ? err.message : String(err)).split('\n')[0]!;
@@ -665,33 +666,51 @@ async function filmHeld(page: Page, rest: string, opts: { clock: boolean; folder
   rmSync(opts.folder, { recursive: true, force: true });
   mkdirSync(opts.folder, { recursive: true });
   const frames = Math.round((ms * 60) / 1000);
-  // CSS animations run on the browser's own time: each is paused where it is and moved by hand, a frame at a time.
-  // The first move after a pause is lost when the pause settles (the first step of a CSS animation measured 0 to 0.4
-  // where every later one measured 2.2, and differed from one film of the same page to the next), so one frame is
-  // moved and thrown away before the film begins: it begins a frame after the step.
+  // CSS animations run on the browser's own time: each is paused where it is and set by hand to a time kept for it,
+  // a frame further each frame; one that starts during the film is taken from its beginning. The first set after a
+  // pause is lost when the pause settles (the first step of a CSS animation measured 0 to 0.4 where every later one
+  // measured 2.2, and differed from one film of the same page to the next), so one frame is moved and thrown away
+  // before the film begins: it begins a frame after the step. When it ends, each is let run again from where it is.
   const forward = (dt: number): Promise<number> =>
     page.evaluate((step) => {
-      const all = document.getAnimations();
-      for (const motion of all) {
+      const held = ((window as unknown as { __szFilm?: Map<Animation, number> }).__szFilm ??= new Map());
+      for (const motion of document.getAnimations()) {
         if (motion.playState === 'idle' || motion.currentTime === null) continue;
+        const was = held.get(motion);
         if (motion.playState === 'running') motion.pause();
-        motion.currentTime = Number(motion.currentTime) + step;
+        const now = was === undefined ? (step === 0 ? Number(motion.currentTime) : 0) : was + step;
+        held.set(motion, now);
+        motion.currentTime = now;
       }
-      return all.length;
+      return held.size;
     }, dt);
+  const release = (): Promise<void> =>
+    page
+      .evaluate(() => {
+        const held = (window as unknown as { __szFilm?: Map<Animation, number> }).__szFilm;
+        for (const motion of held?.keys() ?? []) if (motion.playState === 'paused') motion.play();
+        delete (window as unknown as { __szFilm?: unknown }).__szFilm;
+      })
+      .catch(() => undefined);
   const frameMs = (i: number): number => Math.round(((i + 1) * 1000) / 60) - Math.round((i * 1000) / 60);
-  await forward(0);
-  await page.screenshot({ type: 'png' });
-  await page.clock.runFor(16);
-  await forward(16);
-  for (let i = 0; i <= frames; i++) {
-    writeFileSync(join(opts.folder, `${String(i).padStart(4, '0')}.png`), await page.screenshot({ type: 'png' }));
-    if (i === frames) break;
-    // 60 a second in whole milliseconds: 16, 17, 17, 16, 17, 17 … adds up to the time asked.
-    await page.clock.runFor(frameMs(i));
-    await forward(frameMs(i));
+  try {
+    await forward(0);
+    await page.screenshot({ type: 'png' });
+    await page.clock.runFor(16);
+    await forward(16);
+    for (let i = 0; i <= frames; i++) {
+      writeFileSync(join(opts.folder, `${String(i).padStart(4, '0')}.png`), await page.screenshot({ type: 'png' }));
+      if (i === frames) break;
+      // 60 a second in whole milliseconds: 16, 17, 17, 16, 17, 17 … adds up to the time asked.
+      await page.clock.runFor(frameMs(i));
+      await forward(frameMs(i));
+    }
+  } finally {
+    await release();
   }
-  const film = await readFilm(opts.folder, opts.browser, { fps: 60 });
+  // Its sheet is cut as a moment of a game's film is: 24 frames in order from where it begins. The whole film is
+  // measured, and other moments of it are cut with sz-eyes film <folder> --at <seconds>.
+  const film = await readFilm(opts.folder, opts.browser, { fps: 60, at: [0] });
   const moving = film.timeline.filter((f) => f.n > 0);
   const summary = {
     folder: opts.folder,

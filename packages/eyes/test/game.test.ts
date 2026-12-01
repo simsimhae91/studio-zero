@@ -125,7 +125,7 @@ test('the skill names the sections the command checks, and gives each part of th
   assert.match(design, /what could not be shown last month is not a rule/);
   assert.doesNotMatch(design, /Tier [123ABC]|원칙적 금지|절대 규칙|즉시 반려|80%/);
   // A named game says what the owner wants to feel; its machine is not rebuilt.
-  assert.match(design, /The reference's machine is not taken: its device, its split of the screen, the order of its beats/);
+  assert.match(design, /The reference's machine is not taken: its device, the particular arrangement of one of its screens, the sequence its beats come in\. Its proportions and timings, measured on its frames, are taken/);
   // The figures the owner gave are starting values with their day, and feedback has limits a person's eyes set.
   assert.match(design, /Theirs to start from \(2026-12-01\): an ordinary hit stops the game 30 to 50 ms/);
   assert.match(design, /Nothing flashes more than three times in a second \(WCAG 2\.3\.1\)/);
@@ -186,7 +186,9 @@ test('the dive, the plan of the screens and the drawing each know what differs f
   assert.match(drawn, /how tall the player's figure stands as a share of the screen's height; how much of the screen the game's words and controls take, and where/);
   assert.match(drawn, /`sz-eyes refs add --file <sheet> --kind "<kind of game> <moment> \(프레임\)" --link "https:\/\/store\.steampowered\.com\/app\/<id>\/#film-<n>-<seconds>s" …`\. Each moment gets an address of its own/);
   assert.match(drawn, /\*\*The screen is the field\.\*\* No app bar, no page title, no panel of cards under the scene/);
-  assert.match(drawn, /add `--step "film:core=1000"` to that walk where the first decision resolves/);
+  assert.match(drawn, /in a walk of its own so that the timings above stay as they are: `sz-eyes web do "<the play scene's address>" --size <size> --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "<the first decision>" --step "film:core=1000"/);
+  // For a game, measured proportions and timings are values taken: the rule of step 2 is said not to hold for them.
+  assert.match(drawn, /What is measured on its frames is taken as values, and this is where a game parts from step 2's rule that a value never comes from the reference/);
   assert.match(drawn, /under 레퍼런스와 프레임으로 견준 것, each difference as two figures/);
   // The size of figures is read off the reference, not taken from one owner's word about another game.
   assert.doesNotMatch(drawn, /What the eye lands on first is the figures and the field, at the size the owner will see them/);

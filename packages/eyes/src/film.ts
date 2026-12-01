@@ -1,5 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Browser } from 'playwright-core';
@@ -107,7 +109,9 @@ const H = 90;
 /** Every frame measured on a small copy: brightness, colour and change since the frame before (0 to 255 each). */
 function measure(inputArgs: string[], fps: number): Promise<FilmFrame[]> {
   return new Promise((done, fail) => {
-    const ff = spawn('ffmpeg', ['-v', 'error', ...inputArgs, '-vf', `scale=${W}:${H}:flags=area,format=rgb24`, '-f', 'rawvideo', '-']);
+    // Each frame as it was decoded, none repeated or dropped to fit a rate: the frames counted here are the frames
+    // `select` numbers when a moment is cut, also in a film whose frames do not come at an even pace.
+    const ff = spawn('ffmpeg', ['-v', 'error', ...inputArgs, '-vf', `scale=${W}:${H}:flags=area,format=rgb24`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-']);
     const size = W * H * 3;
     const frames: FilmFrame[] = [];
     let held: Buffer = Buffer.alloc(0);
@@ -184,17 +188,40 @@ export function eventsOf(frames: readonly FilmFrame[], fps: number): FilmEvent[]
     events.push({ kind: 'cut', n: i, t: at(i), frames: 1, ms: ms(1), said: `${Math.round(frames[i]!.changed * 100)}% of the picture changes at once` });
   }
   const nearCut = (i: number, j: number): boolean => cuts.some((c) => c >= i - 2 && c <= j + 2);
+  // A picture made at a lower rate than its film repeats frames (24 a second in 60: three, two, three, two). A
+  // repeat is one or two frames that do not change at all between frames that move. Where repeats are common, each
+  // takes the movement around it, so that the pace of the film is not read as a drop; three and more still frames
+  // are a hold. (On two seconds of steady movement at 24 in 60, every repeat had been listed: 22 drops.)
+  const repeatAt = new Set<number>();
+  let moving = 0;
+  for (const f of frames) if (f.motion > 0.5) moving++;
+  for (let i = 1; i < frames.length; i++) {
+    if (frames[i]!.motion >= 0.05) continue;
+    let j = i;
+    while (j < frames.length && frames[j]!.motion < 0.05) j++;
+    if (j - i <= 2 && frames[i - 1]!.motion > 0.5 && (frames[j]?.motion ?? 0) > 0.5) for (let k = i; k < j; k++) repeatAt.add(k);
+    i = j;
+  }
+  const cadence = repeatAt.size > 0.15 * moving;
+  const motionOf = (i: number): number => {
+    if (!cadence || !repeatAt.has(i)) return frames[i]!.motion;
+    let a = i - 1;
+    while (a > 0 && repeatAt.has(a)) a--;
+    let b = i + 1;
+    while (b < frames.length - 1 && repeatAt.has(b)) b++;
+    return Math.max(frames[a]?.motion ?? 0, frames[b]?.motion ?? 0);
+  };
   // What moved before is read from frames that are neither a flash nor a cut: the frame after a flash is not a drop.
   const cutAt = new Set(cuts);
   for (let i = 8; i < frames.length - 1; i++) {
     const counted = frames.slice(i - 8, i).filter((f) => !flashAt.has(f.n) && !cutAt.has(f.n));
     if (counted.length < 4 || flashAt.has(i)) continue;
-    const before = counted.reduce((sum, f) => sum + f.motion, 0) / counted.length;
-    if (before < 3 || frames[i]!.motion > before / 5) continue;
+    const before = counted.reduce((sum, f) => sum + motionOf(f.n), 0) / counted.length;
+    if (before < 3 || motionOf(i) > before / 5) continue;
     let j = i;
-    while (j < frames.length && frames[j]!.motion <= before / 5) j++;
+    while (j < frames.length && motionOf(j) <= before / 5) j++;
     const length = j - i;
-    const after = frames[j]?.motion ?? 0;
+    const after = j < frames.length ? motionOf(j) : 0;
     if (length >= 2 && length <= Math.round(fps) && after > before / 3 && !nearCut(i, j))
       events.push({ kind: 'drop', n: i, t: at(i), frames: length, ms: ms(length), said: `movement falls to under a fifth for ${length} frames (${ms(length)} ms) after moving (${before.toFixed(1)}), then comes back` });
     i = j;
@@ -299,7 +326,7 @@ export type FilmOptions = {
 /**
  * Reads a film or a folder of frames and cuts sheets from it.
  * - `steam:<app id>[#<n>]`, an https address or a video file: the film is kept in the folder (`video.mp4`), every
- *   frame is measured, and a sheet of one frame a shot (`shots.png`) shows the whole film at a glance. With `at`,
+ *   frame is measured, and a sheet of one frame a shot (`overview.png`) shows the whole film at a glance. With `at`,
  *   a sheet of frames in order from each of those seconds.
  * - a folder of pictures (the frames a prototype gave with its time held: `web do --step "film:<name>=<ms>"`): each
  *   is a frame, `fps` a second, measured the same way, and laid out on one sheet.
@@ -309,13 +336,15 @@ export async function readFilm(given: string, browser: Browser, opts: FilmOption
   const every = Math.max(1, Math.floor(opts.every ?? 1));
   const count = Math.max(1, Math.min(120, Math.floor(opts.frames ?? 24)));
   const local = !/^(steam:|https?:\/\/)/.test(given);
-  if (local && existsSync(given) && statSync(given).isDirectory()) return framesFolder(resolve(given), browser, { ...opts, frames: opts.frames ?? 120 });
+  if (local && existsSync(given) && statSync(given).isDirectory()) return framesFolder(resolve(given), browser, opts);
   let url = given;
   let title = local ? basename(given) : given;
   let others: string[] = [];
   if (given.startsWith('steam:')) ({ url, title, others } = await steamFilm(given));
   else if (local && !existsSync(given)) throw new FilmError(`no film at ${given}: give steam:<app id>, an https address of a video, a video file, or a folder of frames`);
-  const out = resolve(opts.out ?? join(opts.library ?? '.', 'films', slug(given.startsWith('steam:') ? `steam-${given.slice(6).replace('#', '-')}` : basename(given, extname(given)))));
+  // An address's folder is named for the whole address: the store serves every film as movie_max.mp4.
+  const named = given.startsWith('steam:') ? `steam-${given.slice(6).replace('#', '-')}` : local ? basename(given, extname(given)) : `${basename(new URL(given).pathname, extname(new URL(given).pathname))}-${createHash('sha256').update(given).digest('hex').slice(0, 8)}`;
+  const out = resolve(opts.out ?? join(opts.library ?? '.', 'films', slug(named)));
   mkdirSync(out, { recursive: true });
   // The film is kept beside its sheets: a second look at other seconds reads it from here, not from the network.
   let video = local ? resolve(given) : join(out, 'video.mp4');
@@ -323,8 +352,14 @@ export async function readFilm(given: string, browser: Browser, opts: FilmOption
     const kept = join(out, 'source.json');
     const same = existsSync(kept) && existsSync(video) && (JSON.parse(readFileSync(kept, 'utf8')) as { given?: string }).given === given;
     if (!same) {
+      // What was kept for another film goes first: a fetch that fails half-way leaves nothing named as this one.
+      rmSync(kept, { force: true });
+      rmSync(video, { force: true });
       const got = run('ffmpeg', ['-v', 'error', '-y', '-i', url, '-map', '0:v:0', '-c', 'copy', video], 15 * 60_000);
-      if (!got.ok || !existsSync(video)) throw new FilmError(`the film could not be fetched from ${url}: ${got.said.split('\n')[0]}`);
+      if (!got.ok || !existsSync(video)) {
+        rmSync(video, { force: true });
+        throw new FilmError(`the film could not be fetched from ${url}: ${got.said.split('\n')[0]}`);
+      }
     }
   }
   const { width, height, fps, duration } = probe(video);
@@ -346,7 +381,7 @@ export async function readFilm(given: string, browser: Browser, opts: FilmOption
       else for (let n = s.from + Math.floor(every / 2); n <= s.to; n += every) picks.push({ n, shot: k + 1 });
     });
     const chosen = picks.length > 60 ? picks.filter((_, i) => i % Math.ceil(picks.length / 60) === 0) : picks;
-    const folder = join(out, 'shots');
+    const folder = join(out, 'overview');
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
     const made = run('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vf', `select='${chosen.map((p) => `eq(n\\,${p.n})`).join('+')}',scale=320:-2`, '-fps_mode', 'passthrough', '-q:v', '3', join(folder, '%03d.jpg')], 10 * 60_000);
@@ -357,18 +392,21 @@ export async function readFilm(given: string, browser: Browser, opts: FilmOption
           return { file: join(folder, `${String(i + 1).padStart(3, '0')}.jpg`), lines: [`${seconds(timeline[p.n]!.t)} · shot ${p.shot} (${seconds(timeline[s.from]!.t)}–${seconds(timeline[s.to]!.t)})`, `luma ${Math.round(timeline[p.n]!.luma)} · chroma ${Math.round(timeline[p.n]!.chroma)} · change ${timeline[p.n]!.motion}`] };
         })
         .filter((c) => existsSync(c.file));
-      overview = await drawSheet(browser, out, 'shots', cells, 6, 320, width / height, `${title} · ${shots.length} shots · ${seconds(duration)} at ${fps} fps · a frame from each shot, and one every 2.5 s of a long one`);
+      overview = await drawSheet(browser, out, 'overview', cells, 6, 320, width / height, `${title} · ${shots.length} shots · ${seconds(duration)} at ${fps} fps · a frame from each shot, and one every 2.5 s of a long one`);
     }
   }
 
   const sheets: Sheet[] = [];
   for (const t of opts.at ?? []) {
-    if (!(t >= 0) || t > duration) throw new FilmError(`--at ${t}: the film is ${seconds(duration)} long`);
     const start = Math.round(t * fps);
+    // The film's length counts its sound too: a second past the last picture has no frame, and an empty choice of
+    // frames would be every frame of the film.
+    if (!(t >= 0) || start >= timeline.length) throw new FilmError(`--at ${t}: the film is ${seconds(duration)} long, and its last frame is at ${seconds(timeline[timeline.length - 1]?.t ?? 0)}`);
     const folder = join(out, `at-${t.toFixed(2)}`);
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
     const wanted = Array.from({ length: count }, (_, i) => start + i * every).filter((n) => n < timeline.length);
+    if (wanted.length === 0) throw new FilmError(`--at ${t}: no frame there`);
     const made = run('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vf', `select='${wanted.map((m) => `eq(n\\,${m})`).join('+')}'`, '-fps_mode', 'passthrough', '-q:v', '2', join(folder, '%03d.jpg')], 10 * 60_000);
     if (!made.ok) throw new FilmError(`the frames at ${seconds(t)} could not be cut: ${made.said.split('\n')[0]}`);
     const files = wanted.map((_, i) => join(folder, `${String(i + 1).padStart(3, '0')}.jpg`)).filter((file) => existsSync(file));
@@ -407,8 +445,13 @@ async function framesFolder(folder: string, browser: Browser, opts: FilmOptions)
   const pictures = readdirSync(folder).filter((name) => /\.(png|jpe?g)$/i.test(name) && !name.startsWith('sheet')).sort();
   if (pictures.length === 0) throw new FilmError(`${folder} holds no frames (pictures named in the order they were taken)`);
   const fps = opts.fps ?? 60;
-  const ext = extname(pictures[0]!);
-  const timeline = await measure(['-framerate', String(fps), '-pattern_type', 'glob', '-i', join(folder, `*${ext}`)], fps);
+  // The frames are read by number from links made for them in a folder of their own: a pattern over the folder
+  // would take any picture lying there (a sheet of an earlier run), and a folder named with [ or { breaks one.
+  const numbered = mkdtempSync(join(tmpdir(), 'sz-frames-'));
+  pictures.forEach((name, i) => symlinkSync(join(folder, name), join(numbered, `${String(i).padStart(6, '0')}${extname(name).toLowerCase()}`)));
+  const ext = extname(pictures[0]!).toLowerCase();
+  if (pictures.some((name) => extname(name).toLowerCase() !== ext)) throw new FilmError(`${folder} holds frames of more than one kind (${ext} and others): one kind, named in the order they were taken`);
+  const timeline = await measure(['-framerate', String(fps), '-i', join(numbered, `%06d${ext}`)], fps).finally(() => rmSync(numbered, { recursive: true, force: true }));
   const { width, height } = probe(join(folder, pictures[0]!));
   writeFileSync(join(folder, 'timeline.json'), JSON.stringify(timeline));
   const events = eventsOf(timeline, fps);

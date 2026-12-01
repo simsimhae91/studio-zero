@@ -2197,7 +2197,8 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   // 레퍼런스를 프레임단위로 확인해보는게 필요하겠어요").
   assert.match(prompt('refs'), /The product is a game: the board is of games watched as play, frame by frame, as the section "A game" of `sz:design` says \(`sz-eyes film steam:<app id>`, three moments of play cut with `--at`, each sheet filed into the library and its path and measured figures written in `refs\.md`; a store still is a palette only\)/);
   assert.match(prompt('design'), /The product is a game: the section "A game" of `sz:design` says what differs\.[^\n]+What the owner decides on is the play scene, played: one whole loop on the page’s real rules/);
-  assert.match(prompt('design'), /The screen is the field \(no app bar, no page title, no panel of cards\), its figures as tall and its words as much of the screen as the reference’s frames measured\. Film its core action \(`film:core=1000`\)/);
+  assert.match(prompt('design'), /The screen is the field \(no app bar, no page title, no panel of cards\), its figures as tall and its words as much of the screen as the reference’s frames measured\. Film its core action \(`film:core=1000`, in a walk of its own from the same seed\)/);
+  assert.match(prompt('refs'), /Where `sz-eyes film` cannot reach the store or the library from where you run, write in `refs\.md` that the films could not be fetched and why/);
 
   // Measured as a game: at its size, no background asked, and played once with the time held.
   const sweep = prompt('sweep:design');
@@ -2211,7 +2212,8 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   assert.match(sweep, /walk it a second time from the same seed without the decision and compare the two states at the end: a clock that ticks is not a loop that was played/);
   assert.match(sweep, /Where `window\.__game` does not answer, the `expect:` fails, or the decision changed nothing, the prototype cannot be played: return that as a finding on the play scene/);
   // Whoever measures films the loop too, and a board made of stills is a finding.
-  assert.match(sweep, /Add `--step "film:core=1000"` after the decision in that walk, and read `\.sz\/design\/refs\.md`: where it names no sheet of a reference's frames that is there on disk \(the board was made from stills\), that is a finding on the play scene too, "the references were not watched as play"/);
+  assert.match(sweep, /Then film the core action in a walk of its own from the same seed, so that the walk above keeps its timings: `sz-eyes web do "<that address>" --size desktop --clock --step "read:seeded=window\.__game\.seed\(1\)" --step "<the first decision>" --step "film:core=1000" --json`/);
+  assert.match(sweep, /Read `\.sz\/design\/refs\.md`: where it names no sheet of a reference's frames that is there on disk \(the board was made from stills\), that is a finding on the play scene too, "the references were not watched as play"/);
   assert.match(sweep, /Return the path of the prototype's film sheet and of the reference's beside it/);
   assert.match(sweep, /\n5\. If there is no contract `design` yet[\s\S]+--claim "screens\|<every screen of the plan is in the prototype, none is cut off at the size the game is played at, and the play scene plays one loop>\|command:<the sweep command as you ran it>"/);
   assert.match(sweep, /proven only when every screen of the plan is there and holds, and the play scene played its loop\. Leave \*\*feel\*\* to the owner\./);
