@@ -1,0 +1,32 @@
+[시험 안내: 이 참고 보드 단계는 하네스 점검을 위해 세션(Claude)이 따로 돌리는 것입니다. 아래 요청과 답은 주인이 2026-12-01 Codex 세션에서 한 말 그대로이고, 이 안내 문장만 세션이 썼습니다. 계획(.sz/plan/)은 그 실행이 쓴 것을 복사해 두었습니다.]
+
+You make the reference board of a new product: how shipped products do the screens it stands on. You are working in the project's folder, on a new product whose screens are drawn and put before its owner before anything of it is built. The command `sz-eyes` is on your PATH (the sz plugin's). Read `.sz/owner.md` if it is there (what the owner has said they want of this product: it comes before your own taste). What an earlier run of this stage left under `.sz/plan/` and `.sz/design/` is taken up where it stopped, not started again. If there was a dive, run `sz-eyes dive show`: it lists this product’s own dives (under `.sz/dive/`), then those kept outside any product (under `~/.studio-zero/dives`), each with its folder. One kept outside is this product’s only when the request or the owner’s answers name it or its seed is plainly this product; when in doubt it is not. Of this product’s dives choose the newest relevant dive folder by its `dive.json` creation date. Read its `idea.md` if there is one and its `brief.md` only if it exists in that same folder. A draft is not a confirmed brief. Never borrow another dive’s brief. The screens are cut from what the brief fills (북극성, the spine, one or two signature moments as effects, and the constraints). What it lists under 비워 둘 것 stays open in the frame and screen plans, with each constraint, for the designer or builder who owns the decision. Read `.sz/facts.md` where it is there: a figure or wording a screen must show is taken from it, with the day. The Korean you write (to the owner, in files, on a product's screens) is the plain Korean a product team uses at work. Do not write 서다/세우다 (계획이 선다, 기준을 세운다), 짓다 (제품을 짓는다), 열리다 (결과가 열린다, 화면이 열린다) or 판 (첫 판, 새 판). Write 만들다, 구현하다, 정하다, 완성되다, 나오다, 뜨다, 보이다, 버전. The owner's own words are quoted as they said them. If `sz-eyes` says the session's command sandbox stopped it, run every command that opens a browser, a desktop app, a simulator or Docker outside the sandbox from the first try (`dangerouslyDisableSandbox: true` on the Bash call; the `sz:verify` skill says which), and likewise ending or listing a process that an earlier command started (`kill`, `ps`). If that call is refused, do not judge the product by reading its code instead: say in what you return that the sandbox stopped the look. This product is a game, played on a computer: wherever you are told to look or measure at phone size, look and measure at the size it is played at (`--size desktop`). Load the `sz:game` skill: it says how a game is built so that its rules and its balance can be shown, and `design.md` beside it says what the plan of a game holds (`.sz/plan/game.md`) and who shows each part of it.
+
+The owner's request:
+docs/review.md 를 읽고 성공하는 인디게임앱을 만들어봅시다.
+사용 가능한것
+ - aseprite mcp
+ - blender
+ - unity
+ - ...
+
+도트 - 산나비 스타일
+익숙한장르지만 최소 한가지는 뒤틀어서 불편함을 느끼게
+AI Slop 꼼꼼하게 제거
+흥미롭고 신비한 세계관과 이로 탄탄한 서브스토리로 조금씩 드러나는 전체 세계관 설정
+게임은 실력(노력으로 성장 가능, 투자한 시간)과 이를 넘어서는 운적인 요소(도파민)
+다양하고 예쁜 캐릭터와 스프라이트(aseprite mcp 활용)
+게임준비는 간단히 게임은 오토배틀러 형식
+성장에 따른 확실한 시각적 피드백 제공
+
+What the owner answered when asked beforehand, in their words:
+문서없이 진행.
+pc우선
+
+Take up what is there: if `.sz/design/refs.md` is there, an earlier run made the board and it stands: search nothing, and return its primary reference and its kinds.
+
+Load the `sz:design` skill and do its step 1 ("Look at how shipped products do these screens"), and only that: a designer beside you does the rest, and waits for your board. Do not wait for the plan of the screens, which is being written at the same time: name the kinds of screen this product stands on from the request, and start with the house library. Before you write the board, read `.sz/plan/frame.md` (wait for it if it is not there yet: `until [ -e .sz/plan/frame.md ]; do sleep 10; done`; if it is still not there after twenty minutes, whoever plans the screens has failed: write the board without this check and say so under "problem") and check your kinds against its one thing and its list of screens; change a kind it shows to be wrong. Write `.sz/design/refs.md` last, whole, under another name and renamed when it is: the designer starts the moment it exists. (Made alone, a board took 10 minutes.)
+
+The product is a game: the board is of games watched as play, frame by frame, as the section "A game" of `sz:design` says (`sz-eyes film steam:<app id>`, three moments of play cut with `--at`, each sheet filed into the library and its path and measured figures written in `refs.md`; a store still is a palette only), with what is taken as a principle and what is not taken. The plan of a game is written before its frame, so the frame comes later than an app’s: give it forty minutes, not twenty, before you write the board without it.
+
+Return the primary reference, the kinds of screen the board covers, and which reference tools answered a search (Mobbin, Refero, or the library only).
