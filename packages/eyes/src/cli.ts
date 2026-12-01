@@ -11,6 +11,7 @@ import { CONTRACTS_DIR, EVIDENCE_DIR, ClaimStatus, Contract, Lane, ShownBy, allC
 import { keepsAll, pruneEvidence, prunedText } from './prune.ts';
 import { diskRoom, roomText } from './room.ts';
 import { GAME_PAGE, readGamePage, renderGamePage } from './game.ts';
+import { oneRecord, readRecord, renderRecord } from './evolve.ts';
 import { ElectronError, renderAppLook, renderAppWalk, walkElectron } from './electron.ts';
 import { CiteError, seeQuote } from './cite.ts';
 import { Basis, LineId, LineStatus, Objection, Other, addAsk as addWorthAsk, addCite, addObjection, allCases, answerObjection, caseFolder, hearAsk, newCase, readCase, removeOther, renderCase, renderCases, setCall, setLine, setOther, setOwner, setRow, standingOf, unanswered, weighCite, withdrawCite, writeCasePage, writeCasesPage } from './worth.ts';
@@ -259,6 +260,11 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
   sz-eyes game page [--file <page.md>] [--dir <project>] [--json]  is the plan of a game whole: the eight sections of ${GAME_PAGE}, in their
         order, each saying something (what each holds: design.md of the sz:game skill). Names what is missing,
         empty, twice there or out of order, and exits 1 until none is
+  sz-eyes evolve check [<record.md> | --file <record.md>] [--dir <project>] [--at <YYYY-MM-DD>] [--json]
+        is the record of an evolve whole (record.md of the sz:evolve skill): its nine sections, a run or the
+        owner's words behind it, its window written out (the day it ran and ninety days before), and no harness
+        source older than that window. With no file, the one page under docs/decisions/ that has ## 오늘과 창.
+        Paths it names are read against --dir (default: here). Exits 1 until it stands
 
   sz-eyes room [--json] [--dir <project>]                whole gigabytes free on the disk the project is on (its first line,
         the number alone), and what a milestone has taken there: asked by whoever plans, before anything is built
@@ -1341,6 +1347,26 @@ async function main(argv: string[]): Promise<number> {
     const page = readGamePage(readFileSync(file, 'utf8'));
     out(a.has('--json') ? JSON.stringify(page, null, 2) : renderGamePage(page, file));
     return page.whole ? 0 : 1;
+  }
+  if (area === 'evolve') {
+    const a = parse(rest, ['--json']);
+    const usage = 'sz-eyes evolve check [<record.md> | --file <record.md>] [--dir <project>] [--at <YYYY-MM-DD>] [--json]: is the record of an evolve whole';
+    if (command !== 'check' || a.words.length > 1 || (a.words.length === 1 && a.one('--file'))) throw new EyesError(usage);
+    const dir = resolve(a.one('--dir') ?? '.');
+    const day = a.one('--at') ?? localDay(new Date().toISOString());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new EyesError(`--at takes a day, YYYY-MM-DD, and ${day} is not one`);
+    const given = a.words[0] ?? a.one('--file');
+    let file: string | undefined;
+    try {
+      file = given ? resolve(given) : oneRecord(dir);
+    } catch (err) {
+      throw new EyesError(err instanceof Error ? err.message : String(err));
+    }
+    if (!file) throw new EyesError('no record under docs/decisions/: the record of an evolve is written there first (record.md of the sz:evolve skill holds its sections)');
+    if (!existsSync(file)) throw new EyesError(`no record at ${file}`);
+    const record = readRecord(readFileSync(file, 'utf8'), day, dir);
+    out(a.has('--json') ? JSON.stringify(record, null, 2) : renderRecord(record, file));
+    return record.whole ? 0 : 1;
   }
   if (area === 'room') {
     const a = parse(argv.slice(1), ['--json']);
