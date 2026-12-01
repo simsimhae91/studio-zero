@@ -1,5 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readFilm } from './film.ts';
 import { chromium, devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from 'playwright-core';
 import { contract } from '@studio-zero/design';
 import { forForeignProduct, runDomChecks } from '@studio-zero/daemon/src/qa/checks.ts';
@@ -374,6 +376,8 @@ export function renderLook(look: Look): string {
  *   expect:<expression>                     it must be so now (the expression is true in the page; it too gets two seconds), or the walk stops here
  *   hold:<key>=<ms>                         hold a key down for that long
  *   run:<ms>                                let that much of the page's time pass (with the clock held: see `clock`)
+ *   film:<name>=<ms>                        with the clock held: a picture every frame (60 a second) for that much of the
+ *                                           page's time, CSS animations moved with it, laid out on a sheet (see `film.ts`)
  *
  * What a step finds by its words, a label or a selector, it finds among what is shown, as a person would: what
  * the page holds and does not show (another screen, a closed dialog) is not on screen.
@@ -536,7 +540,7 @@ export async function doStep(page: Page, step: Step, patience = 10_000, more: { 
         value = await page.evaluate(rest);
       }
       if (!value) throw new Error(`not so: ${rest} (it is ${JSON.stringify(value)})`);
-    } else if (verb !== 'shot') throw new Error(`no such step: ${verb}. Steps are tap, type, press, hold, wait, gone, see, read, expect, run, shot, go`);
+    } else if (verb !== 'shot' && verb !== 'film') throw new Error(`no such step: ${verb}. Steps are tap, type, press, hold, wait, gone, see, read, expect, run, shot, go, film`);
     return null;
   } catch (err) {
     const said = (err instanceof Error ? err.message : String(err)).split('\n')[0]!;
@@ -644,6 +648,66 @@ async function startHeld(page: Page, target: string | null, until: number, toWho
 }
 
 /**
+ * A held page filmed: a picture every frame for `ms` of its time, at 60 a second, into a folder of its own, then
+ * measured and laid out on a sheet like a game's film (`film.ts`), so that a prototype's moment and a real game's
+ * are read with the same ruler. The page's own clock is moved a frame at a time, and so are its CSS animations
+ * and transitions, which run on the browser's time and not on the page's: each is paused when first seen and set
+ * forward by the same frame. (2026-12-01: what made a prototype of a game read as flat was how it moved, and a
+ * picture after each press shows none of that.)
+ */
+async function filmHeld(page: Page, rest: string, opts: { clock: boolean; folder: string; browser: Browser }): Promise<{ why: string | null; sheet: string | null; summary: unknown }> {
+  const eq = rest.lastIndexOf('=');
+  const name = rest.slice(0, eq).trim();
+  const ms = Number(rest.slice(eq + 1));
+  if (eq < 1 || !/^[\w가-힣-]+$/.test(name) || !Number.isFinite(ms) || ms <= 0) return { why: 'a film step is film:<name>=<ms>: a name of letters, digits and dashes, and the page\'s time to film', sheet: null, summary: null };
+  if (!opts.clock) return { why: 'film: needs the page\'s time held (--clock): with time running, each picture is of wherever the machine happened to be, and no two films of the same moment agree', sheet: null, summary: null };
+  if (ms > 10_000) return { why: `film: takes 10000 ms at most (600 frames), and ${ms} was asked: film the moment, not the game`, sheet: null, summary: null };
+  rmSync(opts.folder, { recursive: true, force: true });
+  mkdirSync(opts.folder, { recursive: true });
+  const frames = Math.round((ms * 60) / 1000);
+  // CSS animations run on the browser's own time: each is paused where it is and moved by hand, a frame at a time.
+  // The first move after a pause is lost when the pause settles (the first step of a CSS animation measured 0 to 0.4
+  // where every later one measured 2.2, and differed from one film of the same page to the next), so one frame is
+  // moved and thrown away before the film begins: it begins a frame after the step.
+  const forward = (dt: number): Promise<number> =>
+    page.evaluate((step) => {
+      const all = document.getAnimations();
+      for (const motion of all) {
+        if (motion.playState === 'idle' || motion.currentTime === null) continue;
+        if (motion.playState === 'running') motion.pause();
+        motion.currentTime = Number(motion.currentTime) + step;
+      }
+      return all.length;
+    }, dt);
+  const frameMs = (i: number): number => Math.round(((i + 1) * 1000) / 60) - Math.round((i * 1000) / 60);
+  await forward(0);
+  await page.screenshot({ type: 'png' });
+  await page.clock.runFor(16);
+  await forward(16);
+  for (let i = 0; i <= frames; i++) {
+    writeFileSync(join(opts.folder, `${String(i).padStart(4, '0')}.png`), await page.screenshot({ type: 'png' }));
+    if (i === frames) break;
+    // 60 a second in whole milliseconds: 16, 17, 17, 16, 17, 17 … adds up to the time asked.
+    await page.clock.runFor(frameMs(i));
+    await forward(frameMs(i));
+  }
+  const film = await readFilm(opts.folder, opts.browser, { fps: 60 });
+  const moving = film.timeline.filter((f) => f.n > 0);
+  const summary = {
+    folder: opts.folder,
+    sheet: film.sheets[0]?.path ?? null,
+    frames: film.frames,
+    ms: Math.round((film.frames * 1000) / 60),
+    stillFrames: moving.filter((f) => f.motion < 0.5).length,
+    meanChange: Math.round((moving.reduce((sum, f) => sum + f.motion, 0) / Math.max(1, moving.length)) * 10) / 10,
+    luma: Math.round(film.timeline.reduce((sum, f) => sum + f.luma, 0) / Math.max(1, film.timeline.length)),
+    chroma: Math.round(film.timeline.reduce((sum, f) => sum + f.chroma, 0) / Math.max(1, film.timeline.length)),
+    events: film.events.map((e) => `${e.kind} at frame ${e.n}: ${e.said}`),
+  };
+  return { why: null, sheet: summary.sheet, summary };
+}
+
+/**
  * Does things on a page in order, as a person would, and keeps a picture after every step that changes the
  * screen. Stops at the first step that cannot be done and says why: a walk that stops is a finding, not an
  * error. Ends with a look at the screen it arrived on.
@@ -680,6 +744,15 @@ export async function walkWeb(url: string, steps: readonly Step[], opts: LookOpt
             if (fresh) {
               fresh = false;
               await startHeld(page, null, Date.now() + QUIET_MS);
+            }
+            if (verb === 'film') {
+              const folder = join(opts.out ?? mkdtempSync(join(tmpdir(), 'sz-film-')), `${opts.name ?? 'walk'}-film-${rest.slice(0, Math.max(0, rest.lastIndexOf('='))).replace(/[^\w가-힣-]+/g, '-').slice(0, 40)}`);
+              const filmed = await filmHeld(page, rest, { clock: Boolean(opts.clock), folder, browser }).catch((err: unknown) => ({ why: (err instanceof Error ? err.message : String(err)).split('\n')[0]!.slice(0, 240), sheet: null, summary: null }));
+              why = filmed.why;
+              if (filmed.summary) reads[`film:${rest.slice(0, rest.lastIndexOf('='))}`] = filmed.summary;
+              results.push({ step, ok: why === null, why, screenshot: filmed.sheet });
+              if (why !== null) break;
+              continue;
             }
             why = await doStep(page, step, patience, { ...(opts.clock ? { clock: true } : {}), reads });
           }

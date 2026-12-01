@@ -12,6 +12,7 @@ import { keepsAll, pruneEvidence, prunedText } from './prune.ts';
 import { diskRoom, roomText } from './room.ts';
 import { GAME_PAGE, readGamePage, renderGamePage } from './game.ts';
 import { oneRecord, readRecord, renderRecord } from './evolve.ts';
+import { FilmError, readFilm, renderFilm } from './film.ts';
 import { ElectronError, renderAppLook, renderAppWalk, walkElectron } from './electron.ts';
 import { CiteError, seeQuote } from './cite.ts';
 import { Basis, LineId, LineStatus, Objection, Other, addAsk as addWorthAsk, addCite, addObjection, allCases, answerObjection, caseFolder, hearAsk, newCase, readCase, removeOther, renderCase, renderCases, setCall, setLine, setOther, setOwner, setRow, standingOf, unanswered, weighCite, withdrawCite, writeCasePage, writeCasesPage } from './worth.ts';
@@ -30,7 +31,7 @@ import { DANGEROUS, changesInCode, classify, renderMigrations } from './migratio
 import { findProducts, overviewPage, renderOverview, viewOf } from './overview.ts';
 import { freePort } from './port.ts';
 import { COPY_MARK, copyText, endCopy, makeCopy } from './copy.ts';
-import { RefsError, refsCommand } from './refs.ts';
+import { RefsError, refsCommand, refsDir } from './refs.ts';
 import { heldSecrets, ownersVault, parseRun, runWithSecrets, setSecret } from './secrets.ts';
 import { GATE_LINES, lastRelease, releaseContract, releases, renderReleases, type Gate } from './release.ts';
 import { reviewWeb } from './review.ts';
@@ -69,7 +70,8 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
         do things on a page as a person would and keep a picture of what each led to. Steps: tap:<words>,
         type:<field>=<text>, press:<key>, wait:<words>, gone:<words>, see:<words>, shot:<name>, go:<path>,
         read:<name>=<expression> (keep what the page says), expect:<expression> (it must be true in the page),
-        hold:<key>=<ms>, run:<ms>. Stops at the first step that cannot be done and says why; ends with a look
+        hold:<key>=<ms>, run:<ms>, film:<name>=<ms> (with --clock: a picture every frame, 60 a second, for that
+        much of the page's time, on a sheet measured as sz-eyes film measures a game's film). Stops at the first step that cannot be done and says why; ends with a look
         at where it arrived. --clock holds the page's own time still, so that a game, or anything that
         moves by itself, does the same thing every time it is asked. Time then passes only with run: and
         hold: (by exactly that much) and while a wait: or gone: waits (a frame at a time, stopping the moment
@@ -260,6 +262,15 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
   sz-eyes game page [--file <page.md>] [--dir <project>] [--json]  is the plan of a game whole: the eight sections of ${GAME_PAGE}, in their
         order, each saying something (what each holds: design.md of the sz:game skill). Names what is missing,
         empty, twice there or out of order, and exits 1 until none is
+  sz-eyes film <steam:<app id>[#<n>] | https address of a video | video file | folder of frames> [--at <seconds>]...
+        [--frames <n>] [--every <n>] [--fps <n>] [--out <folder>] [--json]
+        a game seen frame by frame. A film (a game's store trailer, a video, a recording) is kept with every frame
+        measured (brightness, colour, change from the frame before) and a sheet of one frame a shot; it lists the
+        flashes and the drops in movement worth looking at (a hit stop, a held pose). --at cuts a sheet of the
+        frames in order from those seconds (24, every one unless --every), each with its number, time, change and
+        how far the picture shifted, over a line every tenth of its size. A folder of frames (what web do's film:
+        step takes) is measured the same way and laid out on one sheet. Films go to the owner's reference library
+        (films/) unless --out. Needs ffmpeg
   sz-eyes evolve check [<record.md> | --file <record.md>] [--dir <project>] [--at <YYYY-MM-DD>] [--json]
         is the record of an evolve whole (record.md of the sz:evolve skill): its nine sections, a run or the
         owner's words behind it, its window written out (the day it ran and ninety days before), and no harness
@@ -1347,6 +1358,33 @@ async function main(argv: string[]): Promise<number> {
     const page = readGamePage(readFileSync(file, 'utf8'));
     out(a.has('--json') ? JSON.stringify(page, null, 2) : renderGamePage(page, file));
     return page.whole ? 0 : 1;
+  }
+  if (area === 'film') {
+    const a = parse(argv.slice(1), ['--json']);
+    const given = a.words[0];
+    if (!given || a.words.length > 1) throw new EyesError('sz-eyes film <steam:<app id>[#<n>] | https address | video file | folder of frames> [--at <seconds>]... [--frames <n>] [--every <n>] [--fps <n>] [--out <folder>] [--json]');
+    const number = (flag: string): number | undefined => {
+      const said = a.one(flag);
+      if (said === undefined) return undefined;
+      const value = Number(said);
+      if (!Number.isFinite(value) || value <= 0) throw new EyesError(`${flag} takes a number above 0, and ${said} is not one`);
+      return value;
+    };
+    const at = a.all('--at').map((said) => {
+      const value = Number(said);
+      if (!Number.isFinite(value) || value < 0) throw new EyesError(`--at takes seconds into the film (12.5), and ${said} is not that`);
+      return value;
+    });
+    const browser = await openBrowser();
+    try {
+      const film = await readFilm(given, browser, { at, frames: number('--frames'), every: number('--every'), fps: number('--fps'), library: refsDir(), ...(a.one('--out') ? { out: resolve(a.one('--out')!) } : {}) }).catch((err: unknown) => {
+        throw err instanceof FilmError ? new EyesError(err.message) : err;
+      });
+      out(a.has('--json') ? JSON.stringify({ ...film, timeline: undefined }, null, 2) : renderFilm(film));
+      return 0;
+    } finally {
+      await closeBrowser(browser);
+    }
   }
   if (area === 'evolve') {
     const a = parse(rest, ['--json']);
