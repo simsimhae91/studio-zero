@@ -49,8 +49,8 @@ export interface Sweep {
   bar: Look['bar'];
   /** Swept as a prototype of the design stage (`--prototype`): see `SweepOptions`. */
   prototype: boolean;
-  /** Whose theme a prototype was swept in: of the owner's no background is asked. */
-  themeBy: 'designer' | 'owner';
+  /** Whose colours a prototype was swept in: of the owner's theme, and of a game's own scene, no background is asked. */
+  themeBy: 'designer' | 'owner' | 'game';
   /**
    * A prototype's background in its default theme: the colour painted behind most of its screens in a browser that
    * was given no theme, and behind how many of those it could be read on. Null for any other page, for a prototype
@@ -172,9 +172,11 @@ export interface SweepOptions {
   /**
    * Whose theme a prototype is swept in. `owner`: one its owner chose, before their yes is recorded. Then no
    * background is measured or judged: a tint is theirs to press, and the default they passed over (in a prototype
-   * drawn before the rule, a tinted one) does not stand in the way of their word. Otherwise the designer's.
+   * drawn before the rule, a tinted one) does not stand in the way of their word. `game`: the prototype is of a
+   * game, whose scene is painted by the game and has no theme: the rule about a default theme is an app's, and a
+   * field of green felt or a noon sky is not a tint somebody forgot to ask about. Otherwise the designer's.
    */
-  themeBy?: 'designer' | 'owner';
+  themeBy?: 'designer' | 'owner' | 'game';
   browser?: Browser;
 }
 
@@ -443,7 +445,7 @@ export async function sweepWeb(address: string, screens: readonly Screen[], opts
     } finally {
       await context.close().catch(() => undefined);
     }
-    if (prototype && opts.themeBy !== 'owner') {
+    if (prototype && opts.themeBy !== 'owner' && opts.themeBy !== 'game') {
       // Asked of the screens that are there: one left out shows the overview, whose background is the desk the
       // sheets lie on. What is found is said once, on the first screen it is painted behind: it is one fault of
       // the theme, not one of every screen.
@@ -483,7 +485,7 @@ const counted = (n: number, one: string, many = `${one}s`): string => `${n} ${n 
 export function renderSweep(sweep: Sweep): string {
   // Of a prototype the first line says what was made of its default theme's background: what it is, that it was
   // not asked (a theme its owner chose), or that it could not be read, which is not the same as white.
-  const theme = !sweep.prototype ? '' : sweep.themeBy === 'owner' ? ' as a prototype, in a theme its owner chose (no background is judged)' : ` as a prototype (default theme's background ${sweep.background ? renderBackground(sweep.background) : 'could not be read: a picture or a gradient is painted across its screens, or none of them opened'})`;
+  const theme = !sweep.prototype ? '' : sweep.themeBy === 'owner' ? ' as a prototype, in a theme its owner chose (no background is judged)' : sweep.themeBy === 'game' ? ' as the prototype of a game (its scene is its own: no background is judged)' : ` as a prototype (default theme's background ${sweep.background ? renderBackground(sweep.background) : 'could not be read: a picture or a gradient is painted across its screens, or none of them opened'})`;
   const lines = [`swept ${sweep.address} [${sweep.size}, ${sweep.scheme}], measured by the ${sweep.bar} bar${theme}; pictures in ${sweep.out}`];
   for (const screen of sweep.screens) {
     lines.push('', `${screen.name}  ${screen.address}`);

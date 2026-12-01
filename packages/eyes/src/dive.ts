@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { SZ_DIR, localDay } from './contract.ts';
 import { findQuote, type Seen } from './cite.ts';
 import { codexHeard } from './codex-heard.ts';
+import { sections } from './sections.ts';
 import { SandboxError } from './web.ts';
 
 /**
@@ -465,19 +466,7 @@ export function closeDive(folder: string, said: string, summary: string, heard: 
   return path;
 }
 
-function briefHeadings(draft: string): string[] {
-  const headings: string[] = [];
-  let fence = '';
-  for (const line of draft.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/)) {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (delimiter) {
-      const mark = delimiter[1]!;
-      if (!fence) fence = mark;
-      else if (mark.startsWith(fence) && !delimiter[2]!.trim()) fence = '';
-    } else if (!fence && line.startsWith('## ')) headings.push(line.trimEnd());
-  }
-  return headings;
-}
+const briefHeadings = (draft: string): string[] => sections(draft).map((section) => section.heading);
 
 /** The heard log establishes whose words they are. The dive asks for those words on this draft. */
 export function writeBrief(folder: string, draft: string, said: string, heard: Heard[], _at: string, { force = false } = {}): string {

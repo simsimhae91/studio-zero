@@ -10,6 +10,7 @@ import { heldByBuildRun, readBuildRun } from './build-run.ts';
 import { CONTRACTS_DIR, EVIDENCE_DIR, ClaimStatus, Contract, Lane, ShownBy, allContracts, checkFiles, correctedSince, isCheckOf, localDay, notLookedAt, openContracts, owed, plainPath, readContract, renderContract, samePlace, updateContract, writeContract, type Claim } from './contract.ts';
 import { keepsAll, pruneEvidence, prunedText } from './prune.ts';
 import { diskRoom, roomText } from './room.ts';
+import { GAME_PAGE, readGamePage, renderGamePage } from './game.ts';
 import { ElectronError, renderAppLook, renderAppWalk, walkElectron } from './electron.ts';
 import { CiteError, seeQuote } from './cite.ts';
 import { Basis, LineId, LineStatus, Objection, Other, addAsk as addWorthAsk, addCite, addObjection, allCases, answerObjection, caseFolder, hearAsk, newCase, readCase, removeOther, renderCase, renderCases, setCall, setLine, setOther, setOwner, setRow, standingOf, unanswered, weighCite, withdrawCite, writeCasePage, writeCasesPage } from './worth.ts';
@@ -45,7 +46,7 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
         open a page in a headless Chrome of its own and say what is on it: the words, what can be pressed, what it
         logged, and what was measured (text that can be read, controls that can be pressed, nothing cut off)
 
-  sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--house] [--prototype [--theme-by owner]] [--json]
+  sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--house] [--prototype [--theme-by owner|game]] [--json]
         measure many screens in one browser, each as web look measures it, and say all that was found at once: for
         each screen in the order given, "nothing above minor" or its findings above minor, and its picture kept as
         <out>/<name>-<size>.png (a new folder under the system's temporary folder unless --out is given); then how
@@ -60,7 +61,8 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
         hold (the overview itself is measured as the address with no hash); and the background behind most screens in the default theme (the address without ?t=) is measured
         and must be white or a neutral grey (OKLab chroma under 0.005), or dark. A theme chosen by ?t= is not
         judged: a tint is the owner's to press. --theme-by owner says the sweep is of a theme the owner chose,
-        before their yes: then no background is measured at all
+        before their yes: then no background is measured at all. --theme-by game says the prototype is of a
+        game: its scene is painted by the game and has no theme, so no background is measured either
 
   sz-eyes web do <url> --step "<step>"... [--size ...] [--out <folder>] [--name <n>] [--clock] [--json]
         do things on a page as a person would and keep a picture of what each led to. Steps: tap:<words>,
@@ -253,6 +255,10 @@ const USAGE = `sz-eyes: launch what was built, look at it, operate it, and put w
   sz-eyes dive brief <id>                                  prints the brief, or says there is none
   sz-eyes dive show [<id>] [--dir <project>]             one dive as it stands (its first lines: the seed, then how many lines are clear), or a line for each:
         the project's own, then those kept outside any product (~/.studio-zero/dives), each with its folder
+
+  sz-eyes game page [--file <page.md>] [--dir <project>] [--json]  is the plan of a game whole: the eight sections of ${GAME_PAGE}, in their
+        order, each saying something (what each holds: design.md of the sz:game skill). Names what is missing,
+        empty, twice there or out of order, and exits 1 until none is
 
   sz-eyes room [--json] [--dir <project>]                whole gigabytes free on the disk the project is on (its first line,
         the number alone), and what a milestone has taken there: asked by whoever plans, before anything is built
@@ -625,14 +631,14 @@ async function main(argv: string[]): Promise<number> {
   if (area === 'web' && command === 'sweep') {
     const a = parse(rest, ['--dark', '--house', '--json', '--prototype']);
     const address = a.words[0];
-    const usage = 'sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--prototype [--theme-by owner]]';
+    const usage = 'sz-eyes web sweep <address> (--hash <id>... | --path <path>... | --from <file>) [--size phone|tablet|desktop] [--dark] [--wait <ms>] [--out <folder>] [--prototype [--theme-by owner|game]]';
     if (!address || !/^(https?|file):\/\//i.test(address)) throw new EyesError(`which page: ${usage}. The address is http… or file://…`);
     const size = (a.one('--size') ?? 'phone') as Size;
     if (!(size in SIZES)) throw new EyesError(`--size is one of ${Object.keys(SIZES).join(', ')}`);
     const waitMs = Number(a.one('--wait') ?? 0);
     if (!Number.isFinite(waitMs) || waitMs < 0) throw new EyesError('--wait <ms>: milliseconds more to wait on each screen (500, 2000)');
     const themeBy = a.one('--theme-by');
-    if (themeBy !== undefined && themeBy !== 'owner' && themeBy !== 'designer') throw new EyesError('--theme-by is owner or designer: owner for a prototype swept in a theme its owner chose (no background is judged), designer for one swept in the theme it was drawn in');
+    if (themeBy !== undefined && themeBy !== 'owner' && themeBy !== 'designer' && themeBy !== 'game') throw new EyesError('--theme-by is owner, designer or game: owner for a prototype swept in a theme its owner chose and game for the prototype of a game (of neither is a background judged), designer for one swept in the theme it was drawn in');
     if (themeBy !== undefined && !a.has('--prototype')) throw new EyesError('--theme-by goes with --prototype: only of a prototype is a background judged at all');
     let screens: Screen[];
     try {
@@ -1326,6 +1332,15 @@ async function main(argv: string[]): Promise<number> {
       out("sandboxed: this command ran inside the session's command sandbox, where no browser starts. Whoever works in this session runs what opens a browser, a desktop app, a simulator or Docker outside it from the first try (dangerouslyDisableSandbox: true on the Bash call).");
     }
     return 0;
+  }
+  if (area === 'game') {
+    const a = parse(rest, ['--json']);
+    if (command !== 'page' || a.words.length > 0) throw new EyesError('sz-eyes game page [--file <page.md>] [--dir <project>] [--json]: is the plan of a game whole');
+    const file = a.one('--file') ? resolve(a.one('--file')!) : join(resolve(a.one('--dir') ?? '.'), GAME_PAGE);
+    if (!existsSync(file)) throw new EyesError(`no page at ${file}: the plan of a game is written there first (design.md of the sz:game skill says what it holds)`);
+    const page = readGamePage(readFileSync(file, 'utf8'));
+    out(a.has('--json') ? JSON.stringify(page, null, 2) : renderGamePage(page, file));
+    return page.whole ? 0 : 1;
   }
   if (area === 'room') {
     const a = parse(argv.slice(1), ['--json']);

@@ -297,6 +297,19 @@ test('a prototype whose default theme has a tinted background does not hold, whi
   assert.equal(owners.code, 0, `${owners.out}\n${owners.err}`);
   assert.match(owners.out.split('\n')[0]!, /measured by the universal bar as a prototype, in a theme its owner chose \(no background is judged\); pictures in /);
 
+  // A game's scene is painted by the game and has no theme: the rule about a default theme is an app's. Told the
+  // prototype is of a game, the sweep measures no background, and still says which screens are not there.
+  // (2026-12-01: a game for a computer went through the stage that holds a prototype to this rule.)
+  const game = await sweep(`${url}tinted`, '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--theme-by', 'game', '--out', folder());
+  assert.equal(game.code, 0, `${game.out}\n${game.err}`);
+  assert.match(game.out.split('\n')[0]!, /measured by the universal bar as the prototype of a game \(its scene is its own: no background is judged\); pictures in /);
+  assert.doesNotMatch(game.out, /background-tint/);
+  const absent = await sweep(`${url}tinted`, '--hash', 'PT-02', '--hash', 'PT-99', '--prototype', '--theme-by', 'game', '--out', folder());
+  assert.equal(absent.code, 1, absent.out);
+  assert.match(blocks(absent.out).get('PT-99')!, /shows what the page shows where it has no screen \(its overview\)/);
+  const unknown = await sweep(`${url}tinted`, '--hash', 'PT-02', '--prototype', '--theme-by', 'anyone');
+  assert.match(unknown.err, /--theme-by is owner, designer or game/);
+
   // A gradient across the screens has no one colour: the sweep says it could not read the background, and does
   // not take the white under it for an answer.
   const gradient = await sweep(`${url}gradient`, '--hash', 'PT-02', '--hash', 'PT-03', '--prototype', '--out', folder());
@@ -359,6 +372,7 @@ test('a sweep says in one line which screens repeat another, and of a prototype 
   assert.match(text, /HM-01-long {2}\S+\n {2}the same picture as HM-01: one of the two is not drawn at its own address\n/);
   assert.match(renderSweep({ ...sweep, background: null }).split('\n')[0]!, /as a prototype \(default theme's background could not be read: /);
   assert.match(renderSweep({ ...sweep, themeBy: 'owner', background: null }).split('\n')[0]!, /as a prototype, in a theme its owner chose \(no background is judged\); pictures in /);
+  assert.match(renderSweep({ ...sweep, themeBy: 'game', background: null }).split('\n')[0]!, /as the prototype of a game \(its scene is its own: no background is judged\); pictures in /);
   assert.match(lastLine(text), /^3 screens, 1 holds, 0 findings above minor in all; 2 screens repeat another picture; not holding: HM-02, HM-01-long \(3 s\)$/);
   // Of any other page the same thing is said and nothing is made of it.
   const product = renderSweep({ ...sweep, prototype: false, background: null, screens: [screen('a', null, true), screen('b', 'a', true)], holding: 2, same: [{ screen: 'b', of: 'a' }], notHolding: [] });
