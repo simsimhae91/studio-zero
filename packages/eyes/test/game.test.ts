@@ -179,6 +179,18 @@ test('the dive, the plan of the screens and the drawing each know what differs f
   assert.match(drawn, /No row of themes and no main-button colour to press, and the rule about a white or grey default background is not asked of a game/);
   assert.match(drawn, /--size <desktop\|phone> --out \.sz\/design\/shots --prototype --theme-by game`/);
   assert.match(drawn, /--clock --step "read:seeded=window\.__game\.seed\(1\)" --step "read:start=window\.__game\.state\(\)" --step "shot:at-0"/);
+  // References are watched as play, frame by frame, and the prototype's core action is filmed the same way beside them.
+  assert.match(drawn, /\*\*References are watched as play, frame by frame\.\*\* A still from a store page shows a palette, and nothing of how a game moves/);
+  assert.match(drawn, /`sz-eyes film steam:<app id>` keeps the store's first film/);
+  assert.match(drawn, /`sz-eyes film steam:<id>\[#<n>\] --at <seconds>` cuts each into frames in order/);
+  assert.match(drawn, /how tall the player's figure stands as a share of the screen's height; how much of the screen the game's words and controls take, and where/);
+  assert.match(drawn, /`sz-eyes refs add --file <sheet> --kind "<kind of game> <moment> \(프레임\)" --link "https:\/\/store\.steampowered\.com\/app\/<id>\/#film-<n>-<seconds>s" …`\. Each moment gets an address of its own/);
+  assert.match(drawn, /\*\*The screen is the field\.\*\* No app bar, no page title, no panel of cards under the scene/);
+  assert.match(drawn, /add `--step "film:core=1000"` to that walk where the first decision resolves/);
+  assert.match(drawn, /under 레퍼런스와 프레임으로 견준 것, each difference as two figures/);
+  // The size of figures is read off the reference, not taken from one owner's word about another game.
+  assert.doesNotMatch(drawn, /What the eye lands on first is the figures and the field, at the size the owner will see them/);
+  assert.match(drawn, /How tall the figures stand against the screen is read off the reference's frames \(below\), not chosen/);
   assert.match(drawn, /--step "expect:<what the play scene's file says the loop must have changed>"/);
 
   // Whoever plans in a session, and whoever verifies, are pointed at the same pages.

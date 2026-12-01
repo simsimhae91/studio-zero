@@ -33,7 +33,7 @@ A picture cannot prove a game. A screenshot of a moving thing is one frame of th
 ## Feedback answers the rules
 
 - The rules say what happened as events (hit, strong hit, a chain going off, hurt, bought), and what is seen, moved and heard listens to them. The rules wait for none of it: a run with feedback switched off ends in the same state as one with it on, and a test shows that.
-- `window.__game.state().feedback` lists what is playing now, each with its kind and the milliseconds left. With the time held, a flow shows that an event gave its feedback for its time (`run:16`, `read:`, `shot:`). Whether it feels right is the owner's.
+- `window.__game.state().feedback` lists what is playing now, each with its kind and the milliseconds left. With the time held, a flow shows that an event gave its feedback for its time (`run:16`, `read:`, `shot:`), and `film:<name>=<ms>` takes every frame of it onto a sheet measured as a real game's film is (`sz-eyes film`). Whether it feels right is the owner's.
 - A person can switch shake and flashes off, and the game follows the system's reduced-motion setting from its first frame. Nothing flashes more than three times in a second.
 
 ## Prove a rule
