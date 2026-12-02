@@ -2239,7 +2239,7 @@ test('a game is planned from its rules, drawn as a scene to play, and measured a
   // It stops for the owner to play it, with the page its rules are on, and with nothing about a theme.
   assert.match(ran.result.stopped, /^the prototype waits for the owner: nothing is built until they have played it and said\. Open \.sz\/design\/prototype\.html for them: its first screen is the play scene/);
   assert.match(ran.result.stopped, /Show them, beside it, the reference's frames and the prototype's own, cut the same way \(their paths are in \.sz\/design\/direction\.md and refs\.md\): what they look at is how it moves, not a still\./);
-  assert.match(ran.result.stopped, /The plan of the game is one page, \.sz\/plan\/game\.md: tell them in a few lines what it says the player decides, where the depth comes from and how much is to be made/);
+  assert.match(ran.result.stopped, /The plan of the game is one page, \.sz\/plan\/game\.md: tell them in a few lines what it says the player decides, where the depth comes from, how a run rises and falls and what is still open when it ends, and how much is to be made/);
   assert.match(ran.result.stopped, /sz-eyes contract judged design feel --verdict yes\|no --said "<their words>"/);
   assert.doesNotMatch(ran.result.stopped, /theme/);
   const waiting = await run(args, { plan: () => ({ ...game(), design: 'waiting' }) });

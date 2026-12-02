@@ -13,11 +13,11 @@ export const GAME_PAGE = '.sz/plan/game.md';
  */
 export const GAME_SECTIONS: readonly (readonly [heading: string, holds: string])[] = [
   ['## 한 줄', 'what the player already knows, the one thing bent in it, what they are trying to do; and what a stranger sees in three seconds'],
-  ['## 한 판의 흐름', 'the loop as beats with their length, how a run is won and lost, the states by name, what is always on screen'],
+  ['## 한 판의 흐름', 'the loop as beats with their length, how a run is won and lost, the states by name, the run as a line of pressure stretch by stretch with its high and its end, what is always on screen with where the player stands'],
   ['## 결정과 깊이', 'what the player decides each loop and why it is hard; where the twentieth run differs from the second; the builds'],
-  ['## 내용물', 'what is made, in tables: each kind, how many, a few rows written out'],
-  ['## 숫자와 목표', 'where each currency comes from and goes, what is asked against what a build gives, the gamble, and the figures a thousand runs must show'],
-  ['## 다시 하게 하는 것', 'what is different after a run that makes the next one worth starting'],
+  ['## 내용물', 'what is made, in tables: each kind, how many, a few rows written out, each enemy with what the player does differently in front of it'],
+  ['## 숫자와 목표', 'where each currency comes from and goes, what is asked against what a build gives, the gamble, and the figures a thousand runs must show, the margin of each stage among them'],
+  ['## 다시 하게 하는 것', 'what is different after a run that makes the next one worth starting, and what is still open when it ends'],
   ['## 손맛', 'feedback as figures, a row an event: what is seen, what moves, what is heard'],
   ['## 처음 1분', 'the first encounter, which cannot be lost and teaches by being done'],
 ];

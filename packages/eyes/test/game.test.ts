@@ -134,6 +134,44 @@ test('the skill names the sections the command checks, and gives each part of th
   assert.match(design, /How it is built: field names, libraries, how events are passed\. Those are the builder's/);
 });
 
+// 2026-12-01 evening, the owner's auto-battler of six matches planned to the eight sections: "스테이지 진행을
+// 안보여줘서 그런가? 그냥 다음 적 다음적 이런식이라 도전욕구가 없나. 적이너무 적어서그런가." The page said nothing of
+// how a run rises and falls, where the player stands in it, or what is open when it ends; the prototype stopped at the
+// first time two parts went off together. Taken from 쉬웨이훙, 『몰입을 설계하는 게임 기획』 (2nd ed., 2026), ch. 2–4,
+// as decided in docs/decisions/2026-12-02-game-curve.md.
+test('a run is planned as a line of pressure, shown stage by stage, with where the player stands on screen and something open at its end', () => {
+  const design = skill('game/design.md');
+  const flow = design.split('**`## 한 판의 흐름`**')[1]!.split('**`## ')[0]!;
+  assert.match(flow, /give each two words, each against the stretches beside it and not on a fixed scale[^\n]+how hard it presses \(light or heavy\) and how often the player acts \(slow or fast/);
+  assert.match(flow, /name the run's highest point, the squeeze just before it/);
+  assert.match(flow, /Two stretches in a row with the same two words read as one/);
+  // Not a rule without a way out: a game whose low is its point says so.
+  assert.match(flow, /end on a high or on something left open, not on a low, unless that low is what the game is for and is written so/);
+  // As much of what is ahead as the choice needs: a game whose fun is the unknown room is not told to show it.
+  assert.match(flow, /what lies ahead as far as the next choice needs it \(the next opponent's face, the kind of room behind a door\), shown before the choice it bears on/);
+  assert.match(design, /its row says what the player does differently in front of it/);
+  // The line has figures, and the figures stop short of a feeling.
+  const figures = design.split('**`## 숫자와 목표`**')[1]!.split('**`## ')[0]!;
+  assert.match(figures, /for each stretch of that line, in the unit it was written in, how close the fights a build wins there are/);
+  assert.match(figures, /A run whose every stage is won by the same margin is flat whatever share of runs finishes/);
+  assert.match(figures, /whether that moves anyone is the owner's to say when they play it/);
+  assert.match(design, /Then what is open at the moment a run ends[^\n]+A lost run leaves something too/);
+  assert.match(design, /It does not stop where that choice first pays off: the player sees what the pair does, makes the next choice because of what they saw, and sees what that choice does/);
+  const table = design.split('## From the page to the contract')[1]!.split('\n## ')[0]!;
+  assert.match(table, /\| The run presses and lets go where 한 판의 흐름 says[^\n]+\| a command: the game's own `sim`, its figures stage by stage/);
+  assert.match(table, /\| Where the player stands in the run and what comes next are on screen before each choice \| a flow with the game's time held/);
+  // The command prints the figures the page asks for, and each place that plans or draws a game says the same.
+  assert.match(skill('game/SKILL.md'), /at which stage the others ended and what ended them \(the enemy, the event\), for each stretch of the page's line \(a stage, a floor or a fight, as the page counts it\) the middle margin of the fights won there/);
+  assert.match(skill('game/scene.md'), /carried on to the next choice made because of what the first showed and to what that one does/);
+  assert.match(skill('game/frame.md'), /the second choice made because of what the first showed/);
+  assert.match(skill('work/SKILL.md'), /how a run rises and falls and where the player stands in it[^\n]+carried on to the next choice made because of what the first showed/);
+  const build = readFileSync(new URL('plugin/workflows/build.js', root), 'utf8');
+  assert.match(build, /that a run presses and lets go where the page's line of 한 판의 흐름 says[^\n]+by the \\`sim\\` command's figures stage by stage; that where the player stands in the run and what comes next are on screen before each choice, by a flow with the time held;/);
+  assert.match(build, /how a run rises and falls and what is still open when it ends/);
+  // What the book sells with is not brought in: none of its ways of making a player pay or stay is a rule here.
+  assert.doesNotMatch(design, /VIP|가챠|뽑기|stamina|스태미나|loss aversion|손실 회피|decoy|미끼/i);
+});
+
 test('a game is built so that a thousand runs are played without a screen, and its content is counted from its tables', () => {
   const game = skill('game/SKILL.md');
   assert.match(game, /^description: Use when planning, building or changing a game/m);
