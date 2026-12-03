@@ -10,6 +10,7 @@
 // command; `judge` by the hook that reads the judge's last message; `ask` by `sz answer`, which attaches the
 // words the owner typed, as the hook kept them.
 
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -146,6 +147,23 @@ export function baselineOf(life) {
 const LEDGER = join('.sz', 'ledger.jsonl');
 const NEVER = new Set(['.git', 'node_modules']);
 
+// What a project keeps out of its own history (what its tools build, what it installs, what stays on one machine) is
+// not the work. The project's own list says which that is; a folder git does not know has no such list.
+const keptOut = new Map();
+function leftOut(root) {
+  if (!keptOut.has(root)) {
+    let listed = '';
+    try {
+      listed = execFileSync('git', ['-C', root, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
+    } catch {
+      listed = '';
+    }
+    keptOut.set(root, new Set(listed.split('\0').filter(Boolean).map((name) => name.replace(/\/+$/, ''))));
+  }
+  return keptOut.get(root);
+}
+const isUnder = (paths, rel) => rel.split(sep).some((_, at, parts) => paths.has(parts.slice(0, at + 1).join('/')));
+
 /**
  * The files a list of globs names under root, sorted. A folder stands for everything in it, and a pattern that
  * begins with `!` takes away what it names (so one stage can be "everything but what the other stages make").
@@ -153,12 +171,16 @@ const NEVER = new Set(['.git', 'node_modules']);
 export function filesOf(root, globs) {
   const found = new Set();
   const not = new Set();
+  const out = leftOut(root);
   const take = (pattern, into) => {
+    // The engine's own folder is named by the lifecycle, file by file; everything else goes by the project's list.
     const inside = pattern.startsWith('.sz');
-    const exclude = (name) => NEVER.has(name) || (!inside && name === '.sz');
-    for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: (dirent) => exclude(dirent.name) })) {
-      const rel = relative(root, join(entry.parentPath, entry.name));
+    const at = (entry) => relative(root, join(entry.parentPath, entry.name));
+    const skip = (entry) => NEVER.has(entry.name) || (!inside && (entry.name === '.sz' || out.has(at(entry).split(sep).join('/'))));
+    for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: skip })) {
+      const rel = at(entry);
       if (rel === '' || rel === LEDGER || rel.split(sep).some((part) => NEVER.has(part))) continue;
+      if (!inside && isUnder(out, rel)) continue;
       if (entry.isFile()) into.add(rel);
       else if (entry.isDirectory() && !pattern.endsWith('**')) take(`${rel}/**`, into);
     }
@@ -178,18 +200,31 @@ export function workFiles(root, life, more = []) {
 }
 
 /** One hash for a set of files: their paths and what is in them. */
+// Many lines look at the same files; a file is read once for as long as it stays the same file.
+const read = new Map();
+function shaOfFile(path) {
+  let version;
+  try {
+    const stat = statSync(path);
+    version = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch {
+    return 'unreadable';
+  }
+  const kept = read.get(path);
+  if (kept?.version === version) return kept.sha;
+  let inside;
+  try {
+    inside = sha(readFileSync(path));
+  } catch {
+    inside = 'unreadable';
+  }
+  read.set(path, { version, sha: inside });
+  return inside;
+}
 export function hashOf(root, files) {
   if (files.length === 0) return 'none';
   const all = createHash('sha256');
-  for (const file of files) {
-    let inside;
-    try {
-      inside = sha(readFileSync(join(root, file)));
-    } catch {
-      inside = 'unreadable';
-    }
-    all.update(`${file}\0${inside}\n`);
-  }
+  for (const file of files) all.update(`${file}\0${shaOfFile(join(root, file))}\n`);
   return all.digest('hex').slice(0, 12);
 }
 

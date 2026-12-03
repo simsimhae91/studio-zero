@@ -151,6 +151,29 @@ test('files: a folder stands for what is in it, and the ledger, .git and node_mo
   p.done();
 });
 
+test("what a project keeps out of its own history is not the work: a build folder is neither counted nor read", () => {
+  const p = project(`# made\n만든 것\n\n## build\ngoal: 돌아간다\nartifact: **, .sz/kept/**\nmust:\n- judge: 켜진다\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done(); // no git here: there is no list to go by
+  p.write('.gitignore', 'out/\n*.log\n.sz/kept/\n');
+  p.write('src/app.js', 'run()');
+  p.write('out/bundle.js', 'built');
+  p.write('src/run.log', 'ran');
+  p.write('.sz/kept/note.md', '적어 둔 것');
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  const files = p.view().stages[0].files;
+  assert.ok(files.includes('src/app.js'));
+  assert.ok(!files.includes('out/bundle.js') && !files.includes('src/run.log'), files.join(', '));
+  assert.ok(files.includes('.sz/kept/note.md'), "the engine's own folder goes by what the lifecycle names");
+  assert.ok(!p.view().asked.files.includes('out/bundle.js'), 'nor is it part of what the owner entrusted');
+  const before = p.line('build.m1').hash;
+  p.write('out/bundle.js', 'built again');
+  assert.equal(p.line('build.m1').hash, before, 'building again is not a change to the work');
+  p.write('src/app.js', 'run(2)');
+  assert.notEqual(p.line('build.m1').hash, before);
+  p.done();
+});
+
 test("a pattern that begins with ! takes files away from its own list, so one stage can be everything but the others' work", () => {
   const p = project(`# both\n둘\n\n## art\ngoal: 그림이 있다\nartifact: art/**\n\n## build\ngoal: 돌아간다\nartifact: **, !art/**, .sz/sim.md\nmust:\n- judge: 켜진다\n`);
   p.owner('그림만 그려 줘');
