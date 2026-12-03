@@ -1,6 +1,6 @@
 {
   "name": "sz",
-  "version": "0.2.0",
-  "description": "Studio Zero in three steps: dive, prototype, build.",
+  "version": "0.3.0",
+  "description": "Studio Zero: work under a lifecycle file (what is made, what must be true), with sz as the gate.",
   "skills": ["./skills"]
 }

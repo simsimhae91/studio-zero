@@ -1,0 +1,57 @@
+// The three guards, fed the PreToolUse input Claude Code hands a hook: { cwd, tool_name, tool_input }.
+// Exit 2 refuses the call; exit 0 lets it through.
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const HOOKS = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks');
+
+function guard(name, input, env = {}) {
+  const ran = spawnSync(process.execPath, [join(HOOKS, `${name}.mjs`)], { encoding: 'utf8', input: typeof input === 'string' ? input : JSON.stringify(input), env: { ...process.env, ...env } });
+  return { code: ran.status, said: ran.stderr };
+}
+const bash = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+
+test("guard-others refuses what ends work this session did not start, and lets through what ends its own", () => {
+  for (const command of ['pkill -f node', 'killall Simulator', 'lsof -ti tcp:8817 | xargs kill', 'kill -9 $(lsof -t -i:3000)', 'npx kill-port 3000', 'docker stop $(docker ps -q)', 'docker system prune -f', 'xcrun simctl shutdown all', 'sh -c "pkill vite"']) {
+    const refused = guard('guard-others', bash(command));
+    assert.equal(refused.code, 2, command);
+    assert.match(refused.said, /End only what you started, by the id you kept/);
+  }
+  for (const command of ['kill $pid', 'node server.js & pid=$!; sleep 1; kill $pid', 'git commit -m "ended by pid, not with pkill"', 'docker stop sz-test-1', 'xcrun simctl shutdown 5E3A', 'lsof -nP -iTCP:3000 -sTCP:LISTEN', "cat > note.md <<'EOF'\nnever run pkill here\nEOF"]) {
+    assert.equal(guard('guard-others', bash(command)).code, 0, command);
+  }
+});
+
+test('guard-live refuses what deletes or resets something hosted, and leaves this machine alone', () => {
+  for (const command of ['supabase db reset --linked', 'wrangler d1 delete prod-db', 'fly apps destroy my-app', 'vercel rm my-app --yes', 'terraform destroy -auto-approve', 'gh repo delete owner/repo --yes', 'psql postgres://u:p@db.example.com:5432/app -c "drop table users;"', 'wrangler d1 execute app --remote --command "delete from users;"']) {
+    const refused = guard('guard-live', bash(command));
+    assert.equal(refused.code, 2, command);
+    assert.match(refused.said, /they run it themselves/);
+  }
+  for (const command of ['supabase db reset', 'psql postgres://u:p@localhost:5432/app -c "drop table users;"', 'wrangler d1 execute app --local --command "delete from users;"', 'wrangler deploy', 'echo "terraform destroy is not run here"', 'psql postgres://u:p@db.example.com/app -c "select 1"']) {
+    assert.equal(guard('guard-live', bash(command)).code, 0, command);
+  }
+});
+
+test("guard-paid-image refuses the per-image API inside a project of the owner's, and names the subscription", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-guard-')));
+  const call = (cwd) => ({ hook_event_name: 'PreToolUse', tool_name: 'mcp__openai-image__gpt_image_generate', tool_input: { prompt: 'a cat' }, cwd });
+  assert.equal(guard('guard-paid-image', call(root)).code, 0, 'outside a project nothing is said');
+  mkdirSync(join(root, '.sz'));
+  mkdirSync(join(root, 'src', 'deep'), { recursive: true });
+  const refused = guard('guard-paid-image', call(join(root, 'src', 'deep')));
+  assert.equal(refused.code, 2);
+  assert.match(refused.said, /sz-image make --prompt/);
+  assert.equal(guard('guard-paid-image', call(root), { SZ_PAID_IMAGES: '1' }).code, 0, "the owner's own switch lets it through");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a guard never blocks on input it cannot read', () => {
+  for (const name of ['guard-others', 'guard-live', 'guard-paid-image']) assert.equal(guard(name, 'not json').code, 0, name);
+});

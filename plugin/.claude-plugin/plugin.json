@@ -1,8 +1,8 @@
 {
   "name": "sz",
-  "description": "Studio Zero on Claude Code, three steps: /sz:dive turns one line into a one-page brief, /sz:prototype puts a clickable prototype in front of the owner for a yes, and /sz:build makes the whole product in the local folder and reports only what it ran.",
-  "version": "0.2.0",
+  "description": "Studio Zero on Claude Code: a lifecycle file says what is made and what has to be true of it, the model decides how, and one command and one hook keep whether each blocking line was seen true of the current version by someone other than its maker. /sz:run <lifecycle> <request>.",
+  "version": "0.3.0",
   "author": { "name": "Studio Zero" },
   "license": "UNLICENSED",
-  "keywords": ["brief", "prototype", "build", "claude-code"]
+  "keywords": ["lifecycle", "harness", "gate", "claude-code"]
 }

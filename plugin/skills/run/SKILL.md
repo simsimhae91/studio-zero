@@ -1,0 +1,41 @@
+---
+name: run
+description: Use only when the owner asks for sz by name (/sz:run, "sz로 …", "sz 절차로") or asks to continue a work that sz already has open in this folder. Starts or continues one piece of work under a lifecycle, a file that says what is made and what has to be true of it. Never starts because a request is merely related; a question is answered as a question.
+---
+
+# Run: one piece of work under a lifecycle
+
+A lifecycle says what is made and what has to be true of it before the work is done. How you make it is yours: the order, the tools, subagents, and how much of the path a request of this size needs. The engine is the command `sz` (on PATH) and one hook. It keeps the one thing a working session cannot keep for itself: whether each thing that blocks completion has been seen true, of the version on disk now, by someone other than the one who made it.
+
+## Starting
+
+- `sz list` shows the lifecycles and whether each has ever been run to the end. `sz start <name>` starts a work in the current folder; run it at the project's root. Where the owner named no lifecycle, choose the one whose first line fits and say which you chose.
+- A folder that already has `.sz/lifecycle.md` keeps its own copy. `sz start` with no name starts the next piece of work under it.
+- `sz status` shows everything at any time: what blocks, what was looked at and by whom, the recommended path, and the owner's words for this work exactly as they typed them.
+- The format is in `LIFECYCLE.md` beside the lifecycles (`sz list` prints the folder).
+
+## What done means
+
+Done is the engine's word: every blocking line has a pass for the files as they are now. Nothing you say makes a line pass, and there is no command for it.
+
+- A `check` line is a command. `sz gate` runs the blocking ones that have no pass for this version and records the exit code. `sz gate <id>` runs any check you name.
+- A `judge` line is looked at by the `sz:judge` agent, which did not make the work. Launch it; it reads `sz status` itself. Say nothing to it about whether the work is right. The hook records its verdict.
+- An `ask` line is the owner's. Put what they need to look at in front of them and ask in plain text. After they type an answer, `sz answer yes|no <id>` attaches their words.
+- `asked` is on every work: the judge reads what the owner typed and says, item by item, whether the work shows it, including how they asked for it to be done.
+
+A pass stays good while the files that line looks at are unchanged, so nothing unchanged is looked at twice. A line marked 이전 버전에서 봄 was seen of an earlier version and has to be seen again.
+
+Stages are a recommended path, not a sequence the engine enforces. Start from what already exists, and take only what the request needs. A stage's `must:` lines begin to block once that stage's artifact exists. What `done:` lines show is reported as observation and never blocks; look at as many as are useful.
+
+## Facts the engine depends on
+
+- Only what the owner types is kept as their words. A choice clicked in a question dialog is not kept, so anything an `ask` line needs is asked in text.
+- A yes counts for the version that was on disk when it was typed. If the file changes afterwards, show the new version and ask again.
+- `.sz/lifecycle.md` is this project's copy. Stages and `done:` lines may be added freely. Removing, rewording, narrowing or adding a blocking line needs the owner's words (`sz answer yes musts`); until then it blocks.
+- `.sz/ledger.jsonl` is written by the engine. Do not edit it.
+- `refs:` on a stage names files of facts a model cannot know: the owner's standing choices, dated figures, which tools are available here. Read the ones your stage names before making what the owner will see.
+- When you try to stop before done, the hook tells you once what is left. Do what you can. What you cannot do, say to the owner plainly: which lines are open and why. Then stop; that is a stop, not a completion.
+
+## Reporting
+
+Report what the engine shows, in the owner's language: what is done, what was looked at and how, what was observed on the recommended lines, what was skipped, what waits for them.
