@@ -318,7 +318,9 @@ export function look(root) {
     blocks: view.open,
     files: askedFiles,
     hash: askedHash,
-    at: wordsHash,
+    // The version a judge names: the owner's words and the files as they are when it starts to look.
+    at: askedHash,
+    wordsHash,
     last: lastAsked,
     valid: lastAsked?.hash === askedHash ? lastAsked : null,
     state: lastAsked?.hash === askedHash ? lastAsked.result : lastAsked ? 'stale' : 'unseen',

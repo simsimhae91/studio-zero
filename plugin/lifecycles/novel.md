@@ -1,0 +1,26 @@
+# novel
+한 편의 소설: 전제에서 퇴고한 원고까지.
+runs: 없음. 이 절차로 끝까지 간 적이 없는 초안 (2026-12-03)
+
+## premise
+goal: 누구의 이야기이고 무엇이 걸려 있으며 어떻게 끝나는지가 한 장에 있다
+artifact: novel/premise.md
+done:
+- ask: 주인이 전제를 읽고 이 방향이라고 했다
+
+## outline
+goal: 처음부터 끝까지 장마다 무슨 일이 일어나고 그 일로 무엇이 바뀌는지가 있다
+artifact: novel/outline.md
+
+## chapters
+goal: 개요의 모든 장이 원고로 있다
+artifact: novel/chapters/**
+done:
+- judge: 원고가 전제와 개요, 앞 장에 나온 사실(이름, 나이, 시간, 장소)과 어긋나지 않는다
+refs: refs/owner.md
+
+## revision
+goal: 처음부터 끝까지 이어 읽을 수 있는 퇴고본이 있다
+artifact: novel/manuscript.md
+done:
+- judge: 처음 읽는 사람이 원고만 읽고 무슨 일이 왜 일어났는지 말할 수 있다

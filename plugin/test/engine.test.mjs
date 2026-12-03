@@ -331,6 +331,14 @@ test('what the owner entrusted is judged from their words and the work, and bloc
 
   p.judge({ sz: 'verdict', asked: { at: p.view().asked.at, items: [], saw: [] } });
   assert.equal(p.view().asked.state, 'cannot', 'a verdict that lists nothing entrusted is not a pass');
+
+  // The work changes while a judge is still looking: its verdict is of the version it named, and that is gone.
+  const seen = p.view().asked.at;
+  p.write('out/a.txt', '판정자가 보는 동안 바뀐 것');
+  p.judge({ sz: 'verdict', asked: { at: seen, items: [{ item: '세 안을 본다', result: 'present', where: 'compare.md' }], saw: ['compare.md'] } });
+  assert.equal(p.view().asked.state, 'stale', 'a verdict of the version before the change does not cover the change');
+  p.judge({ sz: 'verdict', asked: { at: p.view().asked.at, items: [{ item: '세 안을 본다', result: 'present', where: 'compare.md' }], saw: ['compare.md'] } });
+  assert.equal(p.view().asked.state, 'pass');
   p.done();
 });
 

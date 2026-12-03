@@ -100,9 +100,11 @@ function subagentStop(call) {
       .map((item) => ({ item: item.item, result: item.result, where: String(item.where ?? '') }));
     const result = items.length === 0 ? 'cannot' : items.some((item) => item.result === 'absent') ? 'fail' : items.some((item) => item.result === 'unsure') ? 'cannot' : 'pass';
     const saw = (Array.isArray(asked.saw) ? asked.saw : []).filter((path) => typeof path === 'string' && path.trim() !== '' && !path.startsWith('/') && !path.includes('..'));
-    const words = typeof asked.at === 'string' && asked.at.trim() !== '' ? asked.at.trim().replace(/^@/, '') : view.asked.at;
+    const named = typeof asked.at === 'string' && asked.at.trim() !== '' ? asked.at.trim().replace(/^@/, '') : view.asked.at;
     const everything = view.life.stages.flatMap((stage) => stage.artifact);
-    const hash = `${words}.${hashOf(root, filesOf(root, [...everything, ...saw]))}`;
+    // Of the version the judge named. If the owner said more or the work changed while it looked, this is already
+    // an old look. Otherwise the files it says it relied on become part of what the verdict covers.
+    const hash = named === view.asked.at ? `${view.asked.wordsHash}.${hashOf(root, filesOf(root, [...everything, ...saw]))}` : named;
     const why = items.length === 0 ? '판정자가 맡긴 일을 하나도 적지 않았다' : items.filter((item) => item.result !== 'present').map((item) => `${item.result}: ${item.item}`).join(' / ');
     append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, agent });
   }

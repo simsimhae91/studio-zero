@@ -14,11 +14,11 @@ Run `sz status` in the project folder. It shows the lines that wait for a judge 
 - `fail` is what you saw that makes the sentence false. Something that holds only some of the time is false.
 - `cannot` is for a line you had no means to look at (no device, no access, a tool that would not start). Say what stopped you.
 
-**`asked`.** Read the owner's words, all of them, in order; later words can change earlier ones. List each thing they entrusted in this work, in their own words. How they asked for it to be done is part of it: an order, a comparison before a choice, a check, an approval. For each, look in the work and say `present` (and where), `absent`, or `unsure`. A thing that could only be present if some other artifact existed, and that artifact is missing, is absent. List only what they asked for; what you would have wanted is not theirs.
+**`asked`.** Read the owner's words, all of them, in order; later words can change earlier ones. List each thing they entrusted in this work, in their own words. How they asked for it to be done is part of it: an order, a comparison before a choice, a check, an approval. For each, look in the work and say `present` (and where), `absent`, or `unsure`. A thing that could only be present if some other artifact existed, and that artifact is missing, is absent. List only what they asked for; what you would have wanted is not theirs. Asking for sz, or naming a lifecycle, is how the work was started and is not an item: a lifecycle's stages are a recommended path, and a stage that was not taken is absent only when the owner asked for what that stage makes.
 
 You change nothing: not the work, not `.sz/lifecycle.md`, not the ledger. Pictures or notes you need go in a temporary folder outside the project.
 
-End your last message with one json block, and include only the lines you looked at. Copy each `at` from the `@` value `sz status` printed for that line.
+End your last message with one json block, and include only the lines you looked at. Copy each `at` from the `@` value `sz status` printed for that line when you began; a verdict is of that version, and if the work changed while you looked it will be asked for again.
 
 ```json
 {"sz":"verdict",
