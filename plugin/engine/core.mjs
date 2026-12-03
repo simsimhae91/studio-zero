@@ -1,0 +1,507 @@
+// The engine. It reads a lifecycle file and a ledger, hashes what each condition looked at, and says what still
+// stands between the work and done. It holds no knowledge of any domain: every sentence it prints comes from the
+// lifecycle file, from the ledger, or from the fixed words below.
+//
+// Two files on the project's side:
+//   .sz/lifecycle.md   the project's copy of a lifecycle (what is made, and what has to be true of it)
+//   .sz/ledger.jsonl   what was seen, by whom, of which version. Lines are only ever added.
+//
+// A pass is never written by the session that did the work. `check` is written by `sz gate`, which runs the
+// command; `judge` by the hook that reads the judge's last message; `ask` by `sz answer`, which attaches the
+// words the owner typed, as the hook kept them.
+
+import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+export const KINDS = ['check', 'judge', 'ask'];
+export const ASKED = { id: 'asked', key: 'asked', kind: 'judge', text: '주인이 이번 일에 맡긴 것이 작업물에 다 있다' };
+export const MUSTS = { id: 'musts', key: 'musts', kind: 'ask', text: '필수 목록이 주인이 마지막으로 확인한 것과 같다' };
+export const FORMAT = { id: 'format', key: 'format', kind: 'check', text: '.sz/lifecycle.md 를 읽을 수 있다' };
+
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const splitList = (value) => value.split(/,(?![^{]*\})/).map((part) => part.trim()).filter(Boolean);
+
+// ---------------------------------------------------------------------------------------------------------------
+// The lifecycle file
+
+/**
+ * Reads a lifecycle. Every line it cannot place is an error with its line number: a stage has room for a goal,
+ * an artifact, conditions and pointers to facts, and for nothing else.
+ */
+export function parse(text) {
+  const life = { name: '', about: '', runs: '', must: [], stages: [], errors: [] };
+  const wrong = (line, message) => life.errors.push({ line, message });
+  let block = null; // null: the head. 'must': the block of conditions that hold whatever the stage. Else a stage.
+  let list = null; // where a condition line goes
+  let last = null; // the condition a following `on:` belongs to
+  let sawMust = false;
+
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const at = index + 1;
+    const row = raw.replace(/\s+$/, '');
+    if (row.trim() === '' || /^\s*<!--.*-->$/.test(row)) return;
+    let found;
+    if ((found = /^# (.+)$/.exec(row))) {
+      if (life.name) wrong(at, '이름 줄(# …)이 두 번 있다');
+      else life.name = found[1].trim();
+      return;
+    }
+    if (!life.name) return wrong(at, '첫 줄은 "# <이름>"이다');
+    if ((found = /^## (.+)$/.exec(row))) {
+      const id = found[1].trim();
+      last = null;
+      list = null;
+      if (id === 'must') {
+        if (sawMust) wrong(at, '## must 가 두 번 있다');
+        sawMust = true;
+        block = 'must';
+        list = life.must;
+        return;
+      }
+      if (!/^[^\s.:@,]+$/.test(id) || [ASKED.id, MUSTS.id, FORMAT.id].includes(id)) wrong(at, `단계 이름으로 쓸 수 없다: ${id}`);
+      if (life.stages.some((stage) => stage.id === id)) wrong(at, `단계 이름이 두 번 나온다: ${id}`);
+      block = { id, goal: '', artifact: [], refs: [], must: [], done: [], src: at };
+      life.stages.push(block);
+      return;
+    }
+    if (block === null) {
+      if ((found = /^runs:\s*(.*)$/.exec(row))) life.runs = found[1].trim();
+      else if (!life.about) life.about = row.trim();
+      return;
+    }
+    if ((found = /^- (\w+):\s*(.*)$/.exec(row))) {
+      const [, kind, value] = found;
+      if (!KINDS.includes(kind)) return wrong(at, `조건은 check, judge, ask 중 하나로 시작한다: ${kind}`);
+      if (!list) return wrong(at, '조건 줄은 must: 나 done: 아래에 온다');
+      if (value.trim() === '') return wrong(at, `${kind}: 뒤가 비어 있다`);
+      last = { kind, text: value.trim(), on: null, src: at };
+      list.push(last);
+      return;
+    }
+    if ((found = /^\s+on:\s*(.*)$/.exec(row))) {
+      if (!last) return wrong(at, 'on: 은 조건 줄 바로 아래에 온다');
+      last.on = splitList(found[1]);
+      if (last.on.length === 0) wrong(at, 'on: 뒤가 비어 있다');
+      return;
+    }
+    if (block !== 'must' && (found = /^(goal|artifact|refs|must|done):\s*(.*)$/.exec(row))) {
+      const [, key, value] = found;
+      last = null;
+      list = null;
+      if (key === 'must' || key === 'done') {
+        if (value.trim() !== '') return wrong(at, `${key}: 뒤는 비우고, 조건은 아래 줄에 "- check|judge|ask: …"로 쓴다`);
+        list = block[key];
+      } else if (key === 'goal') {
+        if (block.goal) wrong(at, 'goal 이 두 번 있다');
+        block.goal = value.trim();
+      } else block[key] = splitList(value);
+      return;
+    }
+    wrong(at, `읽을 수 없는 줄: ${row.trim().slice(0, 60)}`);
+  });
+
+  if (!life.name) wrong(1, '첫 줄은 "# <이름>"이다');
+  if (life.stages.length === 0) wrong(1, '단계(## <이름>)가 하나도 없다');
+  for (const stage of life.stages) {
+    if (!stage.goal) wrong(stage.src, `${stage.id}: goal 이 없다`);
+    if (stage.artifact.length === 0) wrong(stage.src, `${stage.id}: artifact 가 없다`);
+  }
+  const seen = new Map();
+  const place = (line, id, stage, force) => {
+    line.id = id;
+    line.key = sha(`${line.kind}\n${line.text}`).slice(0, 12);
+    line.stage = stage?.id ?? null;
+    line.force = force; // 'must' blocks; 'done' is the recommended path and only ever reports
+    line.globs = line.on ?? stage?.artifact ?? null; // null: everything the stages name
+    if (seen.has(line.key)) wrong(line.src, `같은 조건이 ${seen.get(line.key)} 에도 있다`);
+    else seen.set(line.key, id);
+  };
+  life.must.forEach((line, index) => place(line, `must.${index + 1}`, null, 'must'));
+  for (const stage of life.stages) {
+    stage.must.forEach((line, index) => place(line, `${stage.id}.m${index + 1}`, stage, 'must'));
+    stage.done.forEach((line, index) => place(line, `${stage.id}.d${index + 1}`, stage, 'done'));
+  }
+  life.lines = [...life.must, ...life.stages.flatMap((stage) => [...stage.must, ...stage.done])];
+  return life;
+}
+
+/** What the owner last confirmed is compared with: each blocking line, with what it looks at and when it applies. */
+export function baselineOf(life) {
+  const everything = life.stages.flatMap((stage) => stage.artifact);
+  return life.lines
+    .filter((line) => line.force === 'must')
+    .map((line) => {
+      const stage = life.stages.find((one) => one.id === line.stage);
+      const scope = stage ? `when ${stage.artifact.join(', ')}` : 'always';
+      const on = (line.globs ?? everything).join(', ');
+      return { sig: sha(`${line.kind}\n${line.text}\n${on}\n${scope}`).slice(0, 12), kind: line.kind, text: line.text, on, scope };
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Files and their hashes
+
+const LEDGER = join('.sz', 'ledger.jsonl');
+const NEVER = new Set(['.git', 'node_modules']);
+
+/** The files a list of globs names under root, sorted. A folder stands for everything in it. */
+export function filesOf(root, globs) {
+  const found = new Set();
+  const take = (pattern) => {
+    const inside = pattern.startsWith('.sz');
+    const exclude = (name) => NEVER.has(name) || (!inside && name === '.sz');
+    for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: (dirent) => exclude(dirent.name) })) {
+      const rel = relative(root, join(entry.parentPath, entry.name));
+      if (rel === '' || rel === LEDGER || rel.split(sep).some((part) => NEVER.has(part))) continue;
+      if (entry.isFile()) found.add(rel);
+      else if (entry.isDirectory() && !pattern.endsWith('**')) take(`${rel}/**`);
+    }
+  };
+  for (const glob of globs) take(glob.replace(/\/+$/, ''));
+  return [...found].sort();
+}
+
+/** One hash for a set of files: their paths and what is in them. */
+export function hashOf(root, files) {
+  if (files.length === 0) return 'none';
+  const all = createHash('sha256');
+  for (const file of files) {
+    let inside;
+    try {
+      inside = sha(readFileSync(join(root, file)));
+    } catch {
+      inside = 'unreadable';
+    }
+    all.update(`${file}\0${inside}\n`);
+  }
+  return all.digest('hex').slice(0, 12);
+}
+
+function newestChange(root, files) {
+  let newest = 0;
+  let which = null;
+  for (const file of files) {
+    try {
+      const changed = statSync(join(root, file)).mtimeMs;
+      if (changed > newest) [newest, which] = [changed, file];
+    } catch {
+      // gone since it was listed
+    }
+  }
+  return { at: newest, file: which };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The ledger
+
+/** The nearest folder at or above `from` that holds a lifecycle, or null. */
+export function findRoot(from) {
+  for (let dir = resolve(from); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.sz', 'lifecycle.md'))) return dir;
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+export function readLedger(root) {
+  const records = [];
+  let unread = 0;
+  let text = '';
+  try {
+    text = readFileSync(join(root, LEDGER), 'utf8');
+  } catch {
+    return { records, unread };
+  }
+  for (const row of text.split('\n')) {
+    if (row.trim() === '') continue;
+    try {
+      const record = JSON.parse(row);
+      if (record && typeof record.type === 'string') records.push(record);
+      else unread += 1;
+    } catch {
+      unread += 1;
+    }
+  }
+  return { records, unread };
+}
+
+export function append(root, record) {
+  mkdirSync(join(root, '.sz'), { recursive: true });
+  const whole = { t: new Date().toISOString(), ...record };
+  appendFileSync(join(root, LEDGER), `${JSON.stringify(whole)}\n`);
+  return whole;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The owner's words, kept by the hook before any work exists to keep them in
+
+const heardDir = () => (process.env.SZ_HEARD_DIR ? resolve(process.env.SZ_HEARD_DIR) : join(homedir(), '.studio-zero', 'heard'));
+const safe = (id) => String(id ?? '').replace(/[^A-Za-z0-9_-]/g, '');
+
+export function heardFile(session) {
+  return join(heardDir(), `${safe(session) || 'unknown'}.json`);
+}
+
+/** The last thing the owner typed in this session (or, where the session is not known, in this folder). */
+export function lastHeard(root, session) {
+  const read = (file) => {
+    try {
+      const heard = JSON.parse(readFileSync(file, 'utf8'));
+      return typeof heard?.text === 'string' && typeof heard?.t === 'string' ? heard : null;
+    } catch {
+      return null;
+    }
+  };
+  if (safe(session)) return read(heardFile(session));
+  let best = null;
+  try {
+    for (const entry of globSync('*.json', { cwd: heardDir() })) {
+      const heard = read(join(heardDir(), entry));
+      if (heard && findRoot(heard.cwd ?? '') === root && (!best || heard.t > best.t)) best = heard;
+    }
+  } catch {
+    // nothing kept yet
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Where the work is
+
+const DO = 'do'; // the session can move it: run the gate, call the judge, mend what is wrong
+const OWNER = 'owner'; // only words the owner types can move it
+const CANNOT = 'cannot'; // somebody tried to look and could not
+
+/**
+ * Everything the commands and the hook say comes from this. Nothing is stored about "the current stage": what
+ * blocks is worked out, each time, from the lifecycle file, the ledger and the files as they are now.
+ */
+export function look(root) {
+  const file = join(root, '.sz', 'lifecycle.md');
+  if (!existsSync(file)) return { root, status: 'none' };
+  const life = parse(readFileSync(file, 'utf8'));
+  const { records, unread } = readLedger(root);
+  const view = { root, life, records, unread, errors: life.errors };
+
+  const lastOf = (type) => records.findLastIndex((record) => record.type === type);
+  const started = lastOf('start');
+  view.open = started !== -1 && lastOf('done') < started;
+  view.source = started === -1 ? null : records[started].source ?? null;
+  view.words = view.open ? records.slice(started).filter((record) => record.type === 'said') : [];
+  view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told')?.sig ?? null : null;
+
+  const everything = life.stages.flatMap((stage) => stage.artifact);
+  view.stages = life.stages.map((stage) => ({ ...stage, files: filesOf(root, stage.artifact) }));
+  const has = (stageId) => view.stages.find((stage) => stage.id === stageId).files.length > 0;
+
+  const results = records.filter((record) => record.type === 'result');
+  view.lines = life.lines.map((line) => {
+    const files = filesOf(root, line.globs ?? everything);
+    const hash = hashOf(root, files);
+    const mine = results.filter((record) => record.key === line.key);
+    const valid = mine.findLast((record) => record.hash === hash) ?? null;
+    const last = mine.at(-1) ?? null;
+    const state = valid ? valid.result : last ? 'stale' : 'unseen';
+    const blocks = line.force === 'must' && (line.stage === null || has(line.stage));
+    return { ...line, files, hash, state, valid, last, blocks };
+  });
+
+  // What the owner entrusted in this work: judged from their words and the work itself.
+  const wordsHash = view.words.length === 0 ? 'none' : sha(view.words.map((said) => said.text).join('\n\0\n')).slice(0, 12);
+  const lastAsked = view.open ? records.slice(started).findLast((record) => record.type === 'result' && record.key === ASKED.key) ?? null : null;
+  const askedFiles = filesOf(root, [...everything, ...(lastAsked?.saw ?? [])]);
+  const askedHash = `${wordsHash}.${hashOf(root, askedFiles)}`;
+  view.asked = {
+    ...ASKED,
+    force: 'must',
+    blocks: view.open,
+    files: askedFiles,
+    hash: askedHash,
+    at: wordsHash,
+    last: lastAsked,
+    valid: lastAsked?.hash === askedHash ? lastAsked : null,
+    state: lastAsked?.hash === askedHash ? lastAsked.result : lastAsked ? 'stale' : 'unseen',
+  };
+
+  // The blocking lines the owner last confirmed, against the ones in the file now.
+  const confirmed = records.findLast((record) => Array.isArray(record.baseline))?.baseline ?? null;
+  const now = baselineOf(life);
+  view.baseline = now;
+  view.mustChange = null;
+  if (confirmed) {
+    const removed = confirmed.filter((old) => !now.some((line) => line.sig === old.sig));
+    const added = now.filter((line) => !confirmed.some((old) => old.sig === line.sig));
+    if (removed.length + added.length > 0) view.mustChange = { removed, added };
+  }
+
+  view.blocking = [];
+  if (view.open) {
+    for (const line of [...view.lines, view.asked]) {
+      if (!line.blocks || line.state === 'pass') continue;
+      let who = DO;
+      if (line.state === 'cannot') who = CANNOT;
+      else if (line.key === ASKED.key && view.words.length === 0) who = OWNER;
+      else if (line.kind === 'ask' && line.state !== 'fail' && line.files.length > 0) who = OWNER;
+      view.blocking.push({ ...line, who });
+    }
+    if (view.mustChange) view.blocking.push({ ...MUSTS, state: 'changed', who: OWNER, files: [], blocks: true });
+    if (life.errors.length > 0) view.blocking.push({ ...FORMAT, state: 'fail', who: DO, files: [], blocks: true, last: null, valid: null });
+  }
+  view.status = !view.open
+    ? started === -1
+      ? 'none'
+      : 'closed'
+    : view.blocking.length === 0
+        ? 'done'
+        : view.blocking.some((line) => line.who === DO)
+          ? 'going'
+          : 'stopped';
+  view.sig = sha(view.blocking.filter((line) => line.who === DO).map((line) => `${line.key}:${line.state}`).sort().join('\n')).slice(0, 12);
+  return view;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// What the engine says
+
+const STATE = {
+  pass: '통과',
+  fail: '거짓',
+  cannot: '확인 못 함',
+  unseen: '본 적 없음',
+  stale: '이전 버전에서 봄',
+  changed: '주인 확인 없이 바뀜',
+};
+const STATUS = { none: '시작 안 함', closed: '완료 (진행 중인 일 없음)', done: '완료', going: '진행 중', stopped: '멈춤' };
+
+const two = (number) => String(number).padStart(2, '0');
+const when = (iso) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : `${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+};
+const clip = (text, most = 160) => {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length > most ? `${flat.slice(0, most - 1)}…` : flat;
+};
+
+function stateWords(line) {
+  if (line.state === 'stale') return `${STATE.stale}(그때 ${STATE[line.last.result]})`;
+  return STATE[line.state];
+}
+
+/** What made a record: the command and the end of its output, the judge's reason, or the owner's own words. */
+function because(record) {
+  if (!record) return '';
+  if (record.by === 'owner') return ` — 주인 ${when(record.saidAt)}: "${clip(record.words, 120)}"`;
+  if (record.by === 'gate') return ` — ${record.exit === null ? '실행 못 함' : `exit ${record.exit}`}${record.out ? `: ${clip(record.out, 120)}` : ''}`;
+  return record.why ? ` — ${clip(record.why, 160)}` : '';
+}
+
+function lineRow(line) {
+  const what = line.kind === 'check' ? `check \`${line.text}\`` : `${line.kind} ${line.text}`;
+  const at = line.kind === 'judge' ? ` @${line.key === ASKED.key ? line.at : line.hash}` : '';
+  return `${stateWords(line)} · ${line.id}${at} · ${what}${because(line.valid ?? line.last)}`;
+}
+
+function refPath(view, ref) {
+  if (isAbsolute(ref)) return ref;
+  if (existsSync(join(view.root, ref))) return ref;
+  const beside = view.source ? join(dirname(view.source), ref) : null;
+  return beside && existsSync(beside) ? beside : `${ref} (없음)`;
+}
+
+function mustChangeRows(change) {
+  return [...change.removed.map((line) => `    빠짐: ${line.kind} ${line.text} (on ${line.on}; ${line.scope})`), ...change.added.map((line) => `    더해짐: ${line.kind} ${line.text} (on ${line.on}; ${line.scope})`)];
+}
+
+/** The whole picture: for the session, for the judge, and for the owner. */
+export function renderStatus(view) {
+  if (view.status === 'none' && !view.life) return 'sz: 이 폴더에는 시작한 일이 없다. `sz list` 가 고를 수 있는 절차를 보여 주고, `sz start <이름>` 이 시작한다.';
+  const { life } = view;
+  const out = [`sz · ${life.name} · ${STATUS[view.status]}`];
+  if (life.about) out.push(life.about);
+  for (const error of view.errors) out.push(`형식 오류 ${error.line}번 줄: ${error.message}`);
+  if (view.unread > 0) out.push(`장부에서 읽지 못한 줄: ${view.unread}`);
+
+  const blocking = [...view.lines.filter((line) => line.blocks), ...(view.open ? [view.asked] : [])];
+  out.push('', '완료를 막는 것');
+  if (blocking.length === 0 && !view.mustChange) out.push('  (없음)');
+  for (const line of blocking) out.push(`  ${lineRow(line)}`);
+  if (view.mustChange) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange));
+
+  out.push('', '권장 경로 (순서와 범위는 일에 맞게 고른다)');
+  for (const stage of view.stages) {
+    out.push(`  ${stage.id} · ${stage.files.length > 0 ? `있음(${stage.files.length})` : '없음'} · ${stage.artifact.join(', ')} · ${stage.goal}`);
+    for (const line of view.lines.filter((one) => one.stage === stage.id && !one.blocks)) out.push(`      ${line.force === 'must' ? '(산출물이 생기면 필수) ' : ''}${lineRow(line)}`);
+    if (stage.refs.length > 0) out.push(`      refs: ${stage.refs.map((ref) => refPath(view, ref)).join(', ')}`);
+  }
+
+  const seen = view.lines.filter((line) => !line.blocks && line.last && line.state !== 'pass');
+  if (seen.length > 0) {
+    out.push('', '관찰 (권장 줄의 결과. 완료를 막지 않는다)');
+    for (const line of seen) {
+      const label = line.state === 'stale' ? (line.last.result === 'fail' ? '고쳤지만 다시 안 봄' : '이전 버전에서만 봄') : line.state === 'fail' ? '지금 버전에서 거짓' : STATE[line.state];
+      out.push(`  ${label} · ${line.id} · ${line.kind === 'check' ? `\`${line.text}\`` : line.text}${because(line.valid ?? line.last)}`);
+    }
+  }
+
+  if (view.open) {
+    out.push('', '주인이 이번 일에 한 말 (훅이 받아 적은 원문)');
+    if (view.words.length === 0) out.push('  (없음)');
+    for (const said of view.words) out.push(`  ${when(said.t)}  ${JSON.stringify(said.text)}`);
+    const items = view.asked.last?.items;
+    if (Array.isArray(items) && items.length > 0) {
+      out.push('', `맡긴 일에 대한 마지막 판정 (${stateWords(view.asked)})`);
+      for (const item of items) out.push(`  ${item.result} · ${clip(item.item, 100)}${item.where ? ` — ${clip(item.where, 100)}` : ''}`);
+    }
+  }
+  return out.join('\n');
+}
+
+const HOW = {
+  check: '`sz gate` 가 명령을 돌려서 적는다',
+  judge: '`sz:judge` 에이전트가 직접 보고 말하면 훅이 적는다',
+  ask: '주인이 친 말이 있어야 한다. 그 뒤 `sz answer yes|no <id>`',
+};
+
+/** What is left, grouped by who can move it. Used by the gate and by the hook when the session tries to stop. */
+export function renderLeft(view) {
+  const out = [];
+  const group = (who, title) => {
+    const lines = view.blocking.filter((line) => line.who === who);
+    if (lines.length === 0) return;
+    out.push(title);
+    for (const line of lines) {
+      if (line.key === MUSTS.key) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange), '    주인이 이 변경을 말했다면 `sz answer yes musts`, 아니면 줄을 되돌린다');
+      else if (line.key === ASKED.key && view.words.length === 0) out.push(`  ${lineRow(line)}`, '    주인이 이번 일에 친 말이 장부에 없다');
+      else if (line.key === FORMAT.key) out.push(`  ${STATE.fail} · ${FORMAT.id} · ${FORMAT.text}`, ...view.errors.map((error) => `    ${error.line}번 줄: ${error.message}`));
+      else {
+        out.push(`  ${lineRow(line)}`);
+        if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : HOW[line.kind]}`);
+        else if (who === OWNER) out.push(`    ${HOW.ask}`);
+      }
+    }
+  };
+  group(DO, '세션이 할 수 있는 것');
+  group(OWNER, '주인의 말이 필요한 것');
+  group(CANNOT, '확인하지 못한 것');
+  return out.join('\n');
+}
+
+/** Said once, when everything that blocks has passed: what was skipped is part of the report. */
+export function renderDone(view) {
+  const out = [`sz · ${view.life.name} · 완료`];
+  const passed = [...view.lines.filter((line) => line.blocks), view.asked];
+  out.push(`필수 ${passed.length}줄 통과`);
+  for (const line of passed) out.push(`  ${lineRow(line)}`);
+  const skipped = view.stages.filter((stage) => stage.files.length === 0).map((stage) => stage.id);
+  if (skipped.length > 0) out.push(`만들지 않은 단계: ${skipped.join(', ')}`);
+  const unseen = view.lines.filter((line) => !line.blocks && line.force === 'done' && line.state !== 'pass');
+  if (unseen.length > 0) {
+    out.push('통과로 확인되지 않은 권장 줄');
+    for (const line of unseen) out.push(`  ${lineRow(line)}`);
+  }
+  return out.join('\n');
+}
+
+export { DO, OWNER, CANNOT, STATE, STATUS, newestChange, sha };

@@ -1,0 +1,180 @@
+// sz: start · status · gate · answer · list. Nothing here writes a pass on the session's word: `gate` writes what
+// a command's exit code said, and `answer` writes the words the owner typed, as the hook kept them.
+
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MUSTS, append, baselineOf, findRoot, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus } from './core.mjs';
+
+const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
+const say = (text) => process.stdout.write(`${text}\n`);
+const refuse = (text, code = 2) => {
+  process.stderr.write(`${text}\n`);
+  process.exit(code);
+};
+
+/** The lifecycles this plugin ships: every lower-case .md file on the shelf. */
+function shelf() {
+  let names = [];
+  try {
+    names = readdirSync(SHELF).filter((name) => /^[a-z0-9][a-z0-9-]*\.md$/.test(name));
+  } catch {
+    // an empty shelf
+  }
+  return names.sort().map((name) => ({ file: join(SHELF, name), life: parse(readFileSync(join(SHELF, name), 'utf8')) }));
+}
+
+function formatErrors(file, life) {
+  return [`${file} 는 lifecycle 형식이 아니다:`, ...life.errors.map((error) => `  ${error.line}번 줄: ${error.message}`)].join('\n');
+}
+
+/** Closes the work when nothing blocks any more, and says so once with what was skipped. */
+function closeIfDone(root) {
+  const view = look(root);
+  if (view.status !== 'done') return view;
+  append(root, { type: 'done' });
+  say(renderDone(view));
+  return { ...view, closed: true };
+}
+
+function list() {
+  const all = shelf();
+  if (all.length === 0) return say(`절차가 없다: ${SHELF}`);
+  say(`고를 수 있는 절차 (${SHELF})`);
+  for (const { file, life } of all) {
+    const broken = life.errors.length > 0 ? ' · 형식 오류' : '';
+    say(`  ${basename(file, '.md')} · ${life.about || '(설명 없음)'}${broken}\n      runs: ${life.runs || '기록 없음'}`);
+  }
+  say('시작: `sz start <이름>` (형식: LIFECYCLE.md)');
+}
+
+function start(name) {
+  const root = findRoot(process.cwd()) ?? process.cwd();
+  const mine = join(root, '.sz', 'lifecycle.md');
+  let source = null;
+  if (name) {
+    source = existsSync(name) && name.endsWith('.md') ? resolve(name) : join(SHELF, `${name}.md`);
+    if (!existsSync(source)) refuse(`그런 절차가 없다: ${name}\n\`sz list\` 가 고를 수 있는 것을 보여 준다.`);
+    const life = parse(readFileSync(source, 'utf8'));
+    if (life.errors.length > 0) refuse(formatErrors(source, life));
+    const current = existsSync(mine) ? parse(readFileSync(mine, 'utf8')) : null;
+    if (!current || current.name !== life.name) {
+      mkdirSync(dirname(mine), { recursive: true });
+      copyFileSync(source, mine);
+    }
+  } else if (!existsSync(mine)) refuse('이 폴더에는 시작한 절차가 없다. `sz start <이름>` 으로 시작한다 (`sz list`).');
+
+  const life = parse(readFileSync(mine, 'utf8'));
+  if (life.errors.length > 0) refuse(formatErrors(mine, life));
+  const before = look(root);
+  if (!before.open) {
+    const first = !before.records.some((record) => Array.isArray(record.baseline));
+    append(root, { type: 'start', lifecycle: life.name, source: source ?? before.source, ...(first ? { baseline: baselineOf(life) } : {}) });
+    // The words that asked for this work were typed before the work existed. The hook kept them; they go in here.
+    const heard = lastHeard(root, process.env.CLAUDE_CODE_SESSION_ID);
+    const known = before.records.some((record) => record.type === 'said' && record.heardAt === heard?.t && record.text === heard?.text);
+    if (heard && !known) append(root, { type: 'said', text: heard.text, heardAt: heard.t });
+  }
+  say(renderStatus(look(root)));
+}
+
+function status() {
+  const root = findRoot(process.cwd());
+  say(renderStatus(root ? look(root) : { status: 'none' }));
+}
+
+/** Runs one check line where the project is and writes down what its exit code said. */
+function run(root, line) {
+  const limit = Number(process.env.SZ_CHECK_TIMEOUT_MS) || 600_000;
+  const ran = spawnSync('/bin/sh', ['-c', line.text], { cwd: root, encoding: 'utf8', timeout: limit, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, SZ_ROOT: root } });
+  const out = `${ran.stdout ?? ''}${ran.stderr ?? ''}`.trim().slice(-1500);
+  const timedOut = ran.error?.code === 'ETIMEDOUT';
+  // A command the shell could not find or start, or one that ran out of time, looked at nothing.
+  const cannot = Boolean(ran.error) || ran.status === null || ran.status === 126 || ran.status === 127;
+  const result = cannot ? 'cannot' : ran.status === 0 ? 'pass' : 'fail';
+  const note = timedOut ? `${Math.round(limit / 1000)}초 안에 끝나지 않았다` : ran.error ? String(ran.error.message) : '';
+  return append(root, { type: 'result', key: line.key, id: line.id, kind: 'check', result, hash: line.hash, by: 'gate', cmd: line.text, exit: ran.status, out: [note, out].filter(Boolean).join(' · ') });
+}
+
+function gate(ids) {
+  const root = findRoot(process.cwd());
+  if (!root) refuse('이 폴더에는 시작한 절차가 없다.');
+  const view = look(root);
+  if (!view.open) return say(renderStatus(view));
+  if (view.errors.length > 0) {
+    say(renderLeft(view));
+    process.exit(1);
+  }
+  let targets;
+  if (ids.length > 0) {
+    targets = ids.map((id) => view.lines.find((line) => line.id === id) ?? refuse(`그런 줄이 없다: ${id}`));
+    const notChecks = targets.filter((line) => line.kind !== 'check');
+    if (notChecks.length > 0) refuse(`gate 는 check 줄만 돌린다: ${notChecks.map((line) => `${line.id}(${line.kind})`).join(', ')}`);
+  } else targets = view.lines.filter((line) => line.kind === 'check' && line.blocks && line.state !== 'pass');
+  for (const line of targets) {
+    const record = run(root, line);
+    say(`${record.result === 'pass' ? '통과' : record.result === 'fail' ? '거짓' : '확인 못 함'} · ${line.id} · \`${line.text}\` — exit ${record.exit}${record.out ? `\n${record.out.split('\n').slice(-12).map((row) => `    ${row}`).join('\n')}` : ''}`);
+  }
+  const after = closeIfDone(root);
+  if (after.closed) return;
+  say(`sz · ${after.life.name} · ${after.status === 'going' ? '할 일 남음' : '멈춤'}`);
+  say(renderLeft(after));
+  process.exit(after.status === 'going' ? 1 : 3);
+}
+
+function answer(word, ids) {
+  if (word !== 'yes' && word !== 'no') refuse('쓰는 법: sz answer yes|no [<id> …]');
+  const root = findRoot(process.cwd());
+  if (!root) refuse('이 폴더에는 시작한 절차가 없다.');
+  const view = look(root);
+  if (!view.open) refuse('진행 중인 일이 없다.');
+  const said = view.words.at(-1);
+  if (!said) refuse('주인이 이번 일에 친 말이 장부에 없다. 주인이 직접 답한 뒤에 다시 부른다.');
+  const waiting = [...view.lines.filter((line) => line.kind === 'ask' && line.state !== 'pass' && line.files.length > 0), ...(view.mustChange ? [{ ...MUSTS }] : [])];
+  let targets;
+  if (ids.length === 0) {
+    const blocking = waiting.filter((line) => line.key === MUSTS.key || line.blocks);
+    if (blocking.length !== 1) refuse(`어느 줄에 대한 답인지 적는다: ${waiting.map((line) => line.id).join(', ') || '(답을 기다리는 줄이 없다)'}`);
+    targets = blocking;
+  } else {
+    targets = ids.map((id) => {
+      if (id === MUSTS.id) return view.mustChange ? { ...MUSTS } : refuse('필수 목록은 주인이 확인한 것과 같다.');
+      const line = view.lines.find((one) => one.id === id) ?? refuse(`그런 줄이 없다: ${id}`);
+      if (line.kind !== 'ask') refuse(`${id} 는 주인에게 묻는 줄이 아니다 (${line.kind}).`);
+      return line;
+    });
+  }
+  const saidAt = Date.parse(said.heardAt ?? said.t);
+  for (const line of targets) {
+    if (line.key === MUSTS.key) {
+      if (word === 'yes') append(root, { type: 'musts', baseline: view.baseline, words: said.text, saidAt: said.heardAt ?? said.t });
+      else say('필수 목록을 주인이 확인한 것으로 되돌린다:\n' + renderLeft({ ...view, blocking: view.blocking.filter((one) => one.key === MUSTS.key) }));
+      continue;
+    }
+    if (line.files.length === 0) refuse(`${line.id}: 주인이 볼 것이 아직 없다 (${(line.globs ?? []).join(', ')}).`);
+    // A yes is a yes to what was there when it was said.
+    const changed = newestChange(root, line.files);
+    if (changed.at > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 뒤에 ${changed.file} 이 바뀌었다. 지금 버전을 본 주인의 말이 없다. 주인에게 지금 것을 보여 주고 답을 받는다.`);
+    append(root, { type: 'result', key: line.key, id: line.id, kind: 'ask', result: word === 'yes' ? 'pass' : 'fail', hash: line.hash, by: 'owner', words: said.text, saidAt: said.heardAt ?? said.t });
+  }
+  const after = closeIfDone(root);
+  if (!after.closed) say(renderStatus(after));
+}
+
+const [command, ...rest] = process.argv.slice(2);
+if (Number(process.versions.node.split('.')[0]) < 22) refuse('sz 는 Node 22 이상에서 돈다 (fs.globSync).');
+if (command === 'start') start(rest[0]);
+else if (command === 'status') status();
+else if (command === 'gate') gate(rest);
+else if (command === 'answer') answer(rest[0], rest.slice(1));
+else if (command === 'list') list();
+else {
+  say(`sz <명령>
+  list                 고를 수 있는 절차
+  start [<이름|파일>]   이 폴더에서 일을 시작한다. 이름 없이 부르면 이 폴더의 절차로 새 일을 시작한다
+  status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
+  gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
+  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다`);
+  if (command && command !== 'help' && command !== '--help') process.exit(2);
+}
