@@ -5,7 +5,7 @@
     {
       "name": "sz",
       "source": "./plugin",
-      "description": "One line dug into a one-page brief, a clickable prototype the owner approves, then the whole product built in the local folder and reported by what actually ran."
+      "description": "A lifecycle file says what is made and what has to be true of it; the model decides how; one command and one hook keep whether each blocking line was seen true of the current version by someone other than its maker."
     }
   ]
 }

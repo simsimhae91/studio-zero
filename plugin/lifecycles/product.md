@@ -17,7 +17,7 @@ must:
 - ask: 주인이 시안을 눌러 보고 이대로 만들라고 했다
 done:
 - judge: 누를 수 있는 것은 모두 반응하고, 화면의 글은 브리프의 말이며 채움 글이 없다
-refs: refs/owner.md
+refs: refs/owner.md, refs/tools.md
 
 ## build
 goal: 이번에 만들기로 한 것 전부가 이 폴더에서 처음부터 끝까지 실제로 돌아가고, 승인된 시안이 있으면 그 모습이다
@@ -27,4 +27,4 @@ must:
 done:
 - judge: 화면이 주인이 승인한 시안과 같은 모습이다
 - judge: 보고가 됐다고 말한 것은 실제로 돌려 본 것이고, 돌려 보지 못한 것은 확인 못 함과 이유로 적혀 있다
-refs: refs/owner.md
+refs: refs/owner.md, refs/tools.md

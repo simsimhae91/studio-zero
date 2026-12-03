@@ -1,6 +1,8 @@
 {
   "name": "sz",
   "version": "0.3.0",
-  "description": "Studio Zero: work under a lifecycle file (what is made, what must be true), with sz as the gate.",
-  "skills": ["./skills"]
+  "description": "Studio Zero: work under a lifecycle file (what is made, what must be true), with sz as the gate. Verified on Claude Code only (2026-12-03): the gate depends on Claude Code hooks, and whether they run in Codex has not been checked.",
+  "skills": [
+    "./skills"
+  ]
 }

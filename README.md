@@ -1,66 +1,25 @@
 # Studio Zero
 
-한 줄 아이디어를 브리프 한 장으로 만들고(`/sz:dive`), 눌러 볼 수 있는 시안 하나로 승인받고(`/sz:prototype`), 로컬 폴더에서 실제로 만드는(`/sz:build`) Claude Code 플러그인이다. 지금 쓰는 `plugin/`에는 워크플로 엔진도, 샌드박스도, 따로 도는 검증 하네스도 없다. 작업은 세션 안에서, 주인의 맥에서, 이미 있는 도구로 그대로 한다.
-
-## 세 단계
-
-| 명령 | 하는 일 | 남는 것 |
-|---|---|---|
-| `/sz:dive <한 줄>` | 질문 3~4개로 누구의 어떤 순간을, 지금 무엇 대신, 어떤 결과 하나로 푸는지 합의한다 | `.sz/brief.md` 한 장 |
-| `/sz:prototype` | 브리프의 한 흐름을 클릭·플레이 가능한 HTML 하나로 그려 열어 보이고, 네/아니요를 받는다 | `.sz/prototype.html`, 승인 시 `.sz/approval.md` |
-| `/sz:build` | 승인된 시안과 브리프대로 전 영역을 로컬 폴더에 구현하고, 실제로 돌려 확인한 것만 보고한다 | 돌아가는 제품, `.sz/evidence/` |
-
-`/sz:dive`는 주인이 부를 때만 시작한다. 새 제품에 화면이나 게임 장면이 있으면 `/sz:build`는 승인된 시안이 없을 때 먼저 `/sz:prototype`으로 멈춘다.
-
-## 켜기
+Claude Code 플러그인 `sz` 의 저장소다. 일의 종류마다 파일 하나가 무엇을 만드는지와 무엇이 참이어야 끝인지를 적고, 만드는 방법은 모델이 정한다. 엔진은 완료를 막는 줄마다 만든 쪽이 아닌 누군가가 지금 버전을 보고 참이라고 했는지를 기록으로 가린다.
 
 ```sh
 cd <프로젝트 폴더>
 claude --plugin-dir <이 저장소>/plugin
+# 세션 안에서
+/sz:run product <만들 것 한 줄>
 ```
 
-계속 쓰려면 Claude Code 안에서 `/plugin marketplace add <이 저장소>` 뒤 `/plugin install sz`.
-
-Codex에서는 같은 저장소에서 아래를 한 번 실행하고, 입력창에 `$sz`를 쳐서 dive·prototype·build 중 하나를 고른다.
-
-```sh
-codex plugin marketplace add .
-codex plugin add sz@studio-zero
-```
+쓰는 법, 완료가 뜻하는 것, 절차 목록은 [plugin/README.md](plugin/README.md), 절차 파일의 형식은 [plugin/lifecycles/LIFECYCLE.md](plugin/lifecycles/LIFECYCLE.md)에 있다.
 
 ## 저장소 구성
 
 | 경로 | 내용 |
 |---|---|
-| `plugin/` | `sz` 플러그인. 스킬 셋(`dive`, `prototype`, `build`)과 요청을 알맞은 스킬로 보내는 훅 하나 |
-| `packages/daemon`, `apps/desktop` | 이전 스튜디오의 코어 데몬과 Tauri 앱. 그대로 두고 새 기능은 더하지 않는다 |
-| `packages/protocol`, `design`, `ax` | 데몬과 클라이언트의 계약, 디자인 계약, 만들어지는 프로젝트에 들어가는 AX 키트 |
-| `docs/` | 지난 설계, 조사, 실제 실행 기록. 이력으로 남긴다 |
+| `plugin/engine/`, `plugin/bin/sz` | 엔진. 절차 파일과 기록과 지금 파일에서 무엇이 완료를 막는지 계산한다. 분야의 말은 없다 |
+| `plugin/hooks/` | 훅 하나(`gate.mjs`: 주인의 말 받아 적기, 판정 기록, 멈출 때 남은 것 돌려주기)와 가드 셋 |
+| `plugin/skills/run/`, `plugin/agents/judge.md` | 세션이 절차를 따르는 법, 만들지 않은 눈 |
+| `plugin/lifecycles/` | 절차 열한 개, 형식 문서, 날짜가 붙은 사실(`refs/`) |
+| `plugin/tools/`, `plugin/bin/sz-*` | 꺼내 쓰는 도구: 레퍼런스 창고, 프레임 분석, 구독으로 그림 만들기 |
+| `plugin/test/` | `node --test "plugin/test/*.test.mjs"` |
 
-## 이번 리셋에서 뺀 것 (2026-12-03, `reset/minimal-v2`)
-
-- `plugin/workflows/`의 1,974줄 워크플로: 샌드박스 격리, 워크트리, 미세 상태 머신, 마일스톤 루프.
-- `plugin/agents/` 7개: skeptic, arbiter, redteam, facts, scout, user, verifier.
-- `packages/eyes/` 13,972줄(47개 모듈): 계약·증거·화면 관측·출하 관문을 맡던 CLI.
-- 부가 스킬 13개: `work`, `verify`, `taste`, `design`, `backend`, `game`, `worth`, `trial`, `ship`, `tend`, `onboard`, `feedback`, `evolve`.
-- 계약 상태를 읽던 훅과 그 모듈 10개, Codex 러너(`plugin/codex/`, `plugin/bin/sz-codex-build`).
-
-이유는 하나다. 주인의 맥에는 이미 Claude Code와 브라우저, Node, `cargo`가 있다. 그 위에 샌드박스를 하나 더 얹으면 느려지고, 검증을 두 번 하면 첫 화면이 늦게 나온다. 확인은 만든 세션이 대상에 맞는 도구로 직접 한다.
-
-지운 코드는 git 이력에 있다. 필요해지면 그때 커밋에서 꺼낸다.
-
-## 개발
-
-```sh
-pnpm install
-pnpm typecheck
-pnpm test
-```
-
-플러그인은 빌드 단계가 없다. 마크다운과 훅 하나가 전부라서 고치면 다음 세션에 바로 닿는다.
-
-## 기록
-
-- 실제 실행: [`docs/runs/`](docs/runs/)
-- 조사와 결정: [`docs/research/`](docs/research/), [`docs/decisions/`](docs/decisions/)
-- 이전 스튜디오 설계: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+2026-12-03 이전의 하네스(워크플로 엔진, `sz-eyes`, 데몬, 데스크톱 앱, 실행 기록)는 `archive/main-2026-12-03` 브랜치에 있다.
