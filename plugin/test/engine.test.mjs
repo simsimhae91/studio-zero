@@ -182,7 +182,7 @@ test('start refuses a file that is not a lifecycle, with line numbers, and write
   p.done();
 });
 
-test("a stage's must applies once that stage's artifact exists; before that it is only on the recommended path", () => {
+test("a stage's must applies once this work makes that stage's artifact; before that it is only on the recommended path", () => {
   const p = project(THING);
   p.owner('만들어 줘');
   p.sz('start', 'shelf/thing.md');
@@ -192,6 +192,35 @@ test("a stage's must applies once that stage's artifact exists; before that it i
   p.write('draft.md', '제목\n');
   assert.equal(p.line('draft.m1').blocks, true);
   assert.deepEqual(p.view().blocking.map((line) => [line.id, line.who]), [['must.1', 'do'], ['draft.m1', 'owner'], ['asked', 'do']]);
+  p.done();
+});
+
+test("what was already in the folder is not this work's to answer for until the work changes it, or a look at it has gone old", () => {
+  const p = project(THING);
+  p.write('draft.md', '전부터 있던 초안\n');
+  p.write('out/a.txt', '전부터 있던 것');
+  p.owner('맨 위 조건만 봐 줘');
+  p.sz('start', 'shelf/thing.md');
+  assert.deepEqual([p.line('draft.m1').blocks, p.line('make.m1').blocks], [false, false], 'stages this work has not touched do not block');
+  assert.match(p.sz('status').out, /\(이 단계를 만들거나 바꾸면 필수\) 본 적 없음 · make\.m1/);
+  assert.deepEqual(p.view().blocking.map((line) => line.id), ['must.1', 'asked']);
+
+  p.write('out/a.txt', '이번 일에서 고친 것');
+  assert.equal(p.line('make.m1').blocks, true, 'changed in this work: now it has to be seen');
+  assert.equal(p.line('draft.m1').blocks, false);
+  p.write('out/a.txt', '전부터 있던 것');
+  assert.equal(p.line('make.m1').blocks, false, 'put back as it was: nothing of this work is in it');
+
+  // Looked at once, then changed outside any work: the next work starts with a look that has gone old.
+  p.write('out/a.txt', '이번 일에서 고친 것');
+  p.judge({ sz: 'verdict', lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result: 'pass', why: '봤다' }], asked: { at: p.view().asked.at, items: [{ item: '맨 위 조건', result: 'present', where: 'out/a.txt' }], saw: [] } });
+  p.sz('gate');
+  assert.equal(p.view().status, 'closed');
+  p.write('out/a.txt', '일과 일 사이에 누가 바꾼 것');
+  p.owner('다음 일');
+  p.sz('start');
+  assert.equal(p.line('make.m1').state, 'stale');
+  assert.equal(p.line('make.m1').blocks, true, 'a line that was looked at before and has changed since blocks, whoever changed it');
   p.done();
 });
 

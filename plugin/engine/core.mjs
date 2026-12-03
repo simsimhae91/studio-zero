@@ -292,8 +292,16 @@ export function look(root) {
   view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told')?.sig ?? null : null;
 
   const everything = life.stages.flatMap((stage) => stage.artifact);
-  view.stages = life.stages.map((stage) => ({ ...stage, files: filesOf(root, stage.artifact) }));
-  const has = (stageId) => view.stages.find((stage) => stage.id === stageId).files.length > 0;
+  view.stages = life.stages.map((stage) => {
+    const files = filesOf(root, stage.artifact);
+    return { ...stage, files, hash: hashOf(root, files) };
+  });
+  const stageOf = (stageId) => view.stages.find((stage) => stage.id === stageId);
+  const has = (stageId) => stageOf(stageId).files.length > 0;
+  // A stage this work has made or changed. What was already here when the work started, and nobody has looked at
+  // under this line, is not this work's to answer for: the owner's request says how much of the path is taken.
+  const before = started === -1 ? null : records[started].stages ?? null;
+  const touched = (stageId) => !before || before[stageId] !== stageOf(stageId).hash;
 
   const results = records.filter((record) => record.type === 'result');
   view.lines = life.lines.map((line) => {
@@ -303,7 +311,7 @@ export function look(root) {
     const valid = mine.findLast((record) => record.hash === hash) ?? null;
     const last = mine.at(-1) ?? null;
     const state = valid ? valid.result : last ? 'stale' : 'unseen';
-    const blocks = line.force === 'must' && (line.stage === null || has(line.stage));
+    const blocks = line.force === 'must' && (line.stage === null || (has(line.stage) && (touched(line.stage) || last !== null)));
     return { ...line, files, hash, state, valid, last, blocks };
   });
 
@@ -434,7 +442,7 @@ export function renderStatus(view) {
   out.push('', '권장 경로 (순서와 범위는 일에 맞게 고른다)');
   for (const stage of view.stages) {
     out.push(`  ${stage.id} · ${stage.files.length > 0 ? `있음(${stage.files.length})` : '없음'} · ${stage.artifact.join(', ')} · ${stage.goal}`);
-    for (const line of view.lines.filter((one) => one.stage === stage.id && !one.blocks)) out.push(`      ${line.force === 'must' ? '(산출물이 생기면 필수) ' : ''}${lineRow(line)}`);
+    for (const line of view.lines.filter((one) => one.stage === stage.id && !one.blocks)) out.push(`      ${line.force === 'must' ? '(이 단계를 만들거나 바꾸면 필수) ' : ''}${lineRow(line)}`);
     if (stage.refs.length > 0) out.push(`      refs: ${stage.refs.map((ref) => refPath(view, ref)).join(', ')}`);
   }
 

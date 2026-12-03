@@ -70,7 +70,10 @@ function start(name) {
   const before = look(root);
   if (!before.open) {
     const first = !before.records.some((record) => Array.isArray(record.baseline));
-    append(root, { type: 'start', lifecycle: life.name, source: source ?? before.source, ...(first ? { baseline: baselineOf(life) } : {}) });
+    // What each stage's artifact was when this work began: a stage's must lines are this work's to answer for
+    // once it makes or changes that artifact.
+    const stages = Object.fromEntries(before.stages.map((stage) => [stage.id, stage.hash]));
+    append(root, { type: 'start', lifecycle: life.name, source: source ?? before.source, stages, ...(first ? { baseline: baselineOf(life) } : {}) });
     // The words that asked for this work were typed before the work existed. The hook kept them; they go in here.
     const heard = lastHeard(root, process.env.CLAUDE_CODE_SESSION_ID);
     const known = before.records.some((record) => record.type === 'said' && record.heardAt === heard?.t && record.text === heard?.text);
