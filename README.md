@@ -19,7 +19,7 @@ claude --plugin-dir <이 저장소>/plugin
 | `plugin/hooks/` | 훅 하나(`gate.mjs`: 주인의 말 받아 적기, 판정 기록, 멈출 때 남은 것 돌려주기)와 가드 셋 |
 | `plugin/skills/run/`, `plugin/agents/judge.md` | 세션이 절차를 따르는 법, 만들지 않은 눈 |
 | `plugin/lifecycles/` | 절차 열한 개, 형식 문서, 날짜가 붙은 사실(`refs/`) |
-| `plugin/tools/`, `plugin/bin/sz-*` | 꺼내 쓰는 도구: 레퍼런스 창고, 프레임 분석, 구독으로 그림 만들기 |
+| `plugin/tools/`, `plugin/bin/sz-*` | 꺼내 쓰는 도구: 레퍼런스 창고, 프레임 분석, 구독으로 그림 만들기, 저장된 키 넘기기, 로그인 중계 |
 | `plugin/test/` | `node --test "plugin/test/*.test.mjs"` |
 
 2026-12-03 이전의 하네스(워크플로 엔진, `sz-eyes`, 데몬, 데스크톱 앱, 실행 기록)는 `archive/main-2026-12-03` 브랜치에 있다.

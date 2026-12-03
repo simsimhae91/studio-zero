@@ -74,6 +74,8 @@ sz 는 이름을 불러야 시작한다("sz 로", `/sz:run`). 요청이 관련 �
 | `sz-refs find\|kinds\|show\|add` | 레퍼런스 창고(`~/.studio-zero/references/`)에서 찾고, 새로 가져온 것을 넣는다 | 넣을 때는 명령 샌드박스 밖 |
 | `sz-film sheet\|measure\|probe\|fetch` | 영상, 프레임 폴더, Steam 트레일러를 프레임 시트와 잰 값으로 바꾼다 | `ffmpeg`, `ffprobe` |
 | `sz-image make` | ChatGPT 구독의 codex 로 그림 한 장을 만든다 | ChatGPT 로 로그인한 `codex`, 명령 샌드박스 밖 |
+| `sz-keys list\|need\|run\|set` | 키체인(서비스 `studio-zero`)에 있는 주인의 키를 이름으로 명령에 넘긴다. 값은 환경 변수로만 가고 출력에서 가려진다. 넣는 것(`set`)은 주인만 | 명령 샌드박스 밖 |
+| `sz-login address\|register\|relay` | 카카오·Google 로그인 중계. 제공자에 등록된 주소 하나(`http://localhost:49210/oauth/callback`)로 돌아온 사람을 그 로그인을 시작한 제품의 서버로 넘긴다 | 명령 샌드박스 밖. 사실은 `lifecycles/refs/login.md` |
 
 ## 가드
 
