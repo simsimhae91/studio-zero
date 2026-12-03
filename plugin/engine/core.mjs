@@ -280,6 +280,49 @@ export function lastHeard(root, session) {
   return best;
 }
 
+// What the harness puts where the owner's message would be: a background task's report, a reminder, a command's
+// echo, another session's note. Those are a tool's words, not the owner's.
+export const NOT_THE_OWNER = /^\s*(<(task-notification|system-reminder|local-command-|command-(name|message|args)|bash-(input|stdout|stderr)|teammate-message|channel)|Another Claude session sent a message:|\[Request interrupted by user)/;
+
+/**
+ * What the owner typed where this work is, read from a Claude Code session's own record (its .jsonl). A work that
+ * began before this folder had a ledger has the owner's words only there. Each is a prompt a person typed: no
+ * tool's result, no summary the harness wrote, nothing typed in another folder. A command they typed counts with
+ * what they typed after it.
+ */
+export function typedIn(log, root) {
+  const typed = [];
+  let elsewhere = 0;
+  for (const row of String(log).split('\n')) {
+    let record;
+    try {
+      record = JSON.parse(row);
+    } catch {
+      continue;
+    }
+    if (record?.type !== 'user' || record.isMeta || record.isSidechain || record.isCompactSummary || record.toolUseResult != null) continue;
+    const content = record.message?.content;
+    if (Array.isArray(content) && content.some((part) => part?.type === 'tool_result')) continue;
+    let text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n') : '';
+    const command = text.match(/<command-name>(\/[^<\s]+)<\/command-name>/);
+    if (command) {
+      const after = text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1]?.trim() ?? '';
+      if (after === '') continue;
+      text = `${command[1]} ${after}`;
+    } else if (NOT_THE_OWNER.test(text)) continue;
+    if (text.trim() === '' || Number.isNaN(Date.parse(record.timestamp))) continue;
+    const where = typeof record.cwd === 'string' ? resolve(record.cwd) : '';
+    if (where !== root && !where.startsWith(root + sep)) {
+      elsewhere += 1;
+      continue;
+    }
+    if (typed.at(-1)?.text === text) continue; // the record holds a typed command twice
+    typed.push({ text, heardAt: record.timestamp, from: typeof record.sessionId === 'string' ? record.sessionId : null });
+  }
+  return { typed, elsewhere };
+}
+
+
 // ---------------------------------------------------------------------------------------------------------------
 // Where the work is
 
@@ -302,7 +345,9 @@ export function look(root) {
   const started = lastOf('start');
   view.open = started !== -1 && lastOf('done') < started;
   view.source = started === -1 ? null : records[started].source ?? null;
-  view.words = view.open ? records.slice(started).filter((record) => record.type === 'said') : [];
+  // In the order they were typed: words taken in from an earlier session's record are older than the row they sit in.
+  const typedAt = (said) => Date.parse(said.heardAt ?? said.t);
+  view.words = view.open ? records.slice(started).filter((record) => record.type === 'said').sort((one, other) => typedAt(one) - typedAt(other)) : [];
   view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told')?.sig ?? null : null;
 
   view.stages = life.stages.map((stage) => {
@@ -469,9 +514,9 @@ export function renderStatus(view) {
   }
 
   if (view.open) {
-    out.push('', '주인이 이번 일에 한 말 (훅이 받아 적은 원문)');
+    out.push('', '주인이 이번 일에 한 말 (친 그대로. 훅이 받아 적었고, "기록에서"는 sz 를 시작하기 전 세션의 기록에서 가져온 것)');
     if (view.words.length === 0) out.push('  (없음)');
-    for (const said of view.words) out.push(`  ${when(said.t)}  ${JSON.stringify(said.text)}`);
+    for (const said of view.words) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${JSON.stringify(said.text)}`);
     const items = view.asked.last?.items;
     if (Array.isArray(items) && items.length > 0) {
       out.push('', `맡긴 일에 대한 마지막 판정 (${stateWords(view.asked)})`);

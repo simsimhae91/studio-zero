@@ -11,11 +11,8 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, append, findRoot, hashOf, heardFile, look, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
+import { ASKED, DO, NOT_THE_OWNER, append, findRoot, hashOf, heardFile, look, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
-// What the harness puts where the owner's message would be: a background task's report, a reminder, a command's
-// echo. Those are a tool's words, not the owner's.
-const NOT_THE_OWNER = /^\s*<(task-notification|system-reminder|local-command-|command-(name|message|args)|bash-(input|stdout|stderr)|teammate-message|channel)/;
 const KEPT_FOR_DAYS = 30;
 
 const reply = (object) => process.stdout.write(JSON.stringify(object));

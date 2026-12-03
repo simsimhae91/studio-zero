@@ -563,6 +563,57 @@ artifact: src/**
   p.done();
 });
 
+test("heard takes in what the owner typed here before there was a ledger, from the session's own record, in the order typed", () => {
+  const here = project(THING);
+  assert.equal(here.sz('heard', 'old.jsonl').code, 2, 'no work is open yet');
+  here.owner('초안부터 다시 보자');
+  here.sz('start', 'shelf/thing.md');
+
+  const row = (content, more = {}) => JSON.stringify({ type: 'user', sessionId: 'old-1', cwd: here.root, timestamp: '2026-01-02T03:04:05.000Z', message: { role: 'user', content }, ...more });
+  const command = '<command-message>x:go</command-message>\n<command-name>/x:go</command-name>\n<command-args>표는 빼고</command-args>';
+  here.write(
+    'old.jsonl',
+    [
+      row('제목은 크게'),
+      row(command, { timestamp: '2026-01-02T03:05:00.000Z', cwd: join(here.root, 'out') }),
+      row(command, { timestamp: '2026-01-02T03:05:00.100Z' }),
+      row('<command-name>/copy</command-name>\n<command-message>copy</command-message>\n<command-args></command-args>'),
+      row([{ type: 'tool_result', tool_use_id: 't1', content: '도구가 돌려준 말' }], { toolUseResult: { ok: true } }),
+      row('앞 대화를 줄인 요약', { isCompactSummary: true }),
+      row('하네스가 끼워 넣은 말', { isMeta: true }),
+      row('보조 에이전트가 받은 말', { isSidechain: true }),
+      row('Another Claude session sent a message:\n<teammate-message teammate_id="a">끝</teammate-message>'),
+      row('<task-notification>끝났다</task-notification>'),
+      row('[Request interrupted by user]'),
+      row('다른 일에 한 말', { cwd: '/somewhere/else' }),
+      'not json at all',
+    ].join('\n'),
+  );
+
+  const first = here.sz('heard', 'old.jsonl');
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /친 말 2개 가운데 2개를 장부에 넣었다\. 다른 폴더에서 친 말 1개는 넣지 않았다/);
+  assert.deepEqual(
+    here.view().words.map((said) => said.text),
+    ['제목은 크게', '/x:go 표는 빼고', '초안부터 다시 보자'],
+    'older words come before the ones the hook heard, whatever row they sit in',
+  );
+  assert.equal(here.ledger().find((record) => record.text === '제목은 크게').from, 'old-1');
+  assert.match(here.sz('status').out, / 기록에서 {2}"제목은 크게"/);
+
+  const again = here.sz('heard', 'old.jsonl');
+  assert.match(again.out, /0개를 장부에 넣었다 \(2개는 이미 있었다\)/);
+  assert.equal(here.view().words.length, 3);
+
+  // An answer is still the newest thing the owner typed, and an old word is no yes to a file made since.
+  here.write('draft.md', '제목');
+  assert.equal(here.sz('answer', 'yes', 'draft.m1').code, 2);
+  here.owner('좋아 이대로');
+  assert.equal(here.sz('answer', 'yes', 'draft.m1').code, 0);
+  assert.equal(here.ledger().findLast((record) => record.kind === 'ask').words, '좋아 이대로');
+  here.done();
+});
+
 test('the engine names no domain: its code holds no word of any lifecycle it will ever run', () => {
   const words = /product|prototype|brief|game|novel|video|marketing|world|concept|document|improve|release|worth|제품|시안|브리프|게임|소설|영상|마케팅|세계관|컨셉|문서/i;
   for (const file of ['engine/core.mjs', 'engine/cli.mjs', 'hooks/gate.mjs', 'bin/sz']) {

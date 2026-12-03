@@ -1,11 +1,12 @@
-// sz: start · status · gate · answer · list. Nothing here writes a pass on the session's word: `gate` writes what
-// a command's exit code said, and `answer` writes the words the owner typed, as the hook kept them.
+// sz: start · status · gate · answer · heard · list. Nothing here writes a pass on the session's word: `gate` writes
+// what a command's exit code said, `answer` writes the words the owner typed, as the hook kept them, and `heard`
+// takes in what they typed before the work had a ledger, from Claude Code's own record of the session.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MUSTS, append, baselineOf, findRoot, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus } from './core.mjs';
+import { MUSTS, append, baselineOf, findRoot, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn } from './core.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
 const say = (text) => process.stdout.write(`${text}\n`);
@@ -165,12 +166,43 @@ function answer(word, ids) {
   if (!after.closed) say(renderStatus(after));
 }
 
+/**
+ * A work that was under way before this folder had a ledger: the owner's words for it are in the session records
+ * Claude Code kept, and nowhere the engine believes. This takes them in, as typed, with when and in which session.
+ */
+function heard(files) {
+  if (files.length === 0) refuse('쓰는 법: sz heard <Claude Code 세션 기록(.jsonl)> …');
+  const root = findRoot(process.cwd());
+  if (!root) refuse('이 폴더에는 시작한 절차가 없다.');
+  const view = look(root);
+  if (!view.open) refuse('진행 중인 일이 없다.');
+  const logs = files.map((file) => {
+    try {
+      return { file, log: readFileSync(file, 'utf8') };
+    } catch {
+      return refuse(`읽을 수 없다: ${file}`);
+    }
+  });
+  const have = new Set(view.words.map((said) => `${said.heardAt ?? said.t}\n${said.text}`));
+  for (const { file, log } of logs) {
+    const { typed, elsewhere } = typedIn(log, root);
+    const fresh = typed.filter((said) => !have.has(`${said.heardAt}\n${said.text}`));
+    for (const said of fresh) {
+      have.add(`${said.heardAt}\n${said.text}`);
+      append(root, { type: 'said', ...said });
+    }
+    const already = typed.length - fresh.length;
+    say(`${basename(file)}: 주인이 이 폴더에서 친 말 ${typed.length}개 가운데 ${fresh.length}개를 장부에 넣었다${already > 0 ? ` (${already}개는 이미 있었다)` : ''}${elsewhere > 0 ? `. 다른 폴더에서 친 말 ${elsewhere}개는 넣지 않았다` : ''}`);
+  }
+}
+
 const [command, ...rest] = process.argv.slice(2);
 if (Number(process.versions.node.split('.')[0]) < 22) refuse('sz 는 Node 22 이상에서 돈다 (fs.globSync).');
 if (command === 'start') start(rest[0]);
 else if (command === 'status') status();
 else if (command === 'gate') gate(rest);
 else if (command === 'answer') answer(rest[0], rest.slice(1));
+else if (command === 'heard') heard(rest);
 else if (command === 'list') list();
 else {
   say(`sz <명령>
@@ -178,6 +210,7 @@ else {
   start [<이름|파일>]   이 폴더에서 일을 시작한다. 이름 없이 부르면 이 폴더의 절차로 새 일을 시작한다
   status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
   gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
-  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다`);
+  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다
+  heard <세션 기록…>   sz 를 시작하기 전에 주인이 이 폴더에서 친 말을 Claude Code 의 세션 기록(.jsonl)에서 장부로 가져온다`);
   if (command && command !== 'help' && command !== '--help') process.exit(2);
 }
