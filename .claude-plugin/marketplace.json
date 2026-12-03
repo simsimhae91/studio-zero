@@ -5,7 +5,7 @@
     {
       "name": "sz",
       "source": "./plugin",
-      "description": "Work agreed as a contract sized to the task, proven on the running product by an agent that did not build it, and handed over as one page of evidence."
+      "description": "One line dug into a one-page brief, a clickable prototype the owner approves, then the whole product built in the local folder and reported by what actually ran."
     }
   ]
 }

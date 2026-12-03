@@ -1,6 +1,6 @@
 {
   "name": "sz",
-  "version": "0.1.0",
-  "description": "Studio Zero contracts, independent verification and evidence.",
-  "skills": ["./skills", "./codex/skills"]
+  "version": "0.2.0",
+  "description": "Studio Zero in three steps: dive, prototype, build.",
+  "skills": ["./skills"]
 }
