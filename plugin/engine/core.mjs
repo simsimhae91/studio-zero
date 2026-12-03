@@ -290,9 +290,25 @@ export const NOT_THE_OWNER = /^\s*(<(task-notification|system-reminder|local-com
  * tool's result, no summary the harness wrote, nothing typed in another folder. A command they typed counts with
  * what they typed after it.
  */
+// The owner's own words sit in two kinds of row: a prompt they sent, and a message they typed while the session was
+// busy, which Claude Code hands to the session as a queued command. Anything else in a record is not theirs.
+function typedText(record) {
+  const textOf = (content) => (typeof content === 'string' ? content : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n') : '');
+  if (record?.type === 'attachment') {
+    const queued = record.attachment;
+    if (queued?.type !== 'queued_command' || (queued.commandMode ?? 'prompt') !== 'prompt' || (queued.origin?.kind ?? 'human') !== 'human') return null;
+    return textOf(queued.prompt);
+  }
+  if (record?.type !== 'user' || record.isMeta || record.isCompactSummary || record.toolUseResult != null) return null;
+  const content = record.message?.content;
+  if (Array.isArray(content) && content.some((part) => part?.type === 'tool_result')) return null;
+  return textOf(content);
+}
+
 export function typedIn(log, root) {
   const typed = [];
   let elsewhere = 0;
+  let byProgram = 0;
   for (const row of String(log).split('\n')) {
     let record;
     try {
@@ -300,26 +316,30 @@ export function typedIn(log, root) {
     } catch {
       continue;
     }
-    if (record?.type !== 'user' || record.isMeta || record.isSidechain || record.isCompactSummary || record.toolUseResult != null) continue;
-    const content = record.message?.content;
-    if (Array.isArray(content) && content.some((part) => part?.type === 'tool_result')) continue;
-    let text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n') : '';
+    let text = record?.isSidechain ? null : typedText(record);
+    if (text === null) continue;
     const command = text.match(/<command-name>(\/[^<\s]+)<\/command-name>/);
     if (command) {
       const after = text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1]?.trim() ?? '';
       if (after === '') continue;
       text = `${command[1]} ${after}`;
     } else if (NOT_THE_OWNER.test(text)) continue;
-    if (text.trim() === '' || Number.isNaN(Date.parse(record.timestamp))) continue;
+    const heardAt = [record.attachment?.timestamp, record.timestamp].find((at) => !Number.isNaN(Date.parse(at)));
+    if (text.trim() === '' || heardAt === undefined) continue;
+    // A session a program started was given its requests by that program, whoever wrote them.
+    if (typeof record.entrypoint === 'string' && record.entrypoint.startsWith('sdk')) {
+      byProgram += 1;
+      continue;
+    }
     const where = typeof record.cwd === 'string' ? resolve(record.cwd) : '';
     if (where !== root && !where.startsWith(root + sep)) {
       elsewhere += 1;
       continue;
     }
     if (typed.at(-1)?.text === text) continue; // the record holds a typed command twice
-    typed.push({ text, heardAt: record.timestamp, from: typeof record.sessionId === 'string' ? record.sessionId : null });
+    typed.push({ text, heardAt, from: typeof record.sessionId === 'string' ? record.sessionId : null });
   }
-  return { typed, elsewhere };
+  return { typed, elsewhere, byProgram };
 }
 
 

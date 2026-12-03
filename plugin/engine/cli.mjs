@@ -185,14 +185,14 @@ function heard(files) {
   });
   const have = new Set(view.words.map((said) => `${said.heardAt ?? said.t}\n${said.text}`));
   for (const { file, log } of logs) {
-    const { typed, elsewhere } = typedIn(log, root);
+    const { typed, elsewhere, byProgram } = typedIn(log, root);
     const fresh = typed.filter((said) => !have.has(`${said.heardAt}\n${said.text}`));
     for (const said of fresh) {
       have.add(`${said.heardAt}\n${said.text}`);
       append(root, { type: 'said', ...said });
     }
     const already = typed.length - fresh.length;
-    say(`${basename(file)}: 주인이 이 폴더에서 친 말 ${typed.length}개 가운데 ${fresh.length}개를 장부에 넣었다${already > 0 ? ` (${already}개는 이미 있었다)` : ''}${elsewhere > 0 ? `. 다른 폴더에서 친 말 ${elsewhere}개는 넣지 않았다` : ''}`);
+    say(`${basename(file)}: 주인이 이 폴더에서 친 말 ${typed.length}개 가운데 ${fresh.length}개를 장부에 넣었다${already > 0 ? ` (${already}개는 이미 있었다)` : ''}${elsewhere > 0 ? `. 다른 폴더에서 친 말 ${elsewhere}개는 넣지 않았다` : ''}${byProgram > 0 ? `. 프로그램이 연 세션이 받은 말 ${byProgram}개는 넣지 않았다` : ''}`);
   }
 }
 

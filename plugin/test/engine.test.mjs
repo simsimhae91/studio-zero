@@ -570,6 +570,8 @@ test("heard takes in what the owner typed here before there was a ledger, from t
   here.sz('start', 'shelf/thing.md');
 
   const row = (content, more = {}) => JSON.stringify({ type: 'user', sessionId: 'old-1', cwd: here.root, timestamp: '2026-01-02T03:04:05.000Z', message: { role: 'user', content }, ...more });
+  const queued = (prompt, more = {}) =>
+    JSON.stringify({ type: 'attachment', sessionId: 'old-1', cwd: here.root, entrypoint: 'cli', timestamp: '2026-01-02T03:09:00.000Z', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' }, timestamp: '2026-01-02T03:06:00.000Z', ...more } });
   const command = '<command-message>x:go</command-message>\n<command-name>/x:go</command-name>\n<command-args>표는 빼고</command-args>';
   here.write(
     'old.jsonl',
@@ -586,24 +588,29 @@ test("heard takes in what the owner typed here before there was a ledger, from t
       row('<task-notification>끝났다</task-notification>'),
       row('[Request interrupted by user]'),
       row('다른 일에 한 말', { cwd: '/somewhere/else' }),
+      row('프로그램이 써 넣은 요청', { entrypoint: 'sdk-cli' }),
+      queued('일하는 중에 친 말'),
+      queued([{ type: 'text', text: '그림과 함께 친 말' }, { type: 'image', source: { type: 'base64', data: 'AAAA' } }], { timestamp: '2026-01-02T03:07:00.000Z' }),
+      queued('<task-notification>끝났다</task-notification>', { commandMode: 'task-notification', origin: { kind: 'task-notification' } }),
+      queued('다른 세션이 보낸 말', { origin: { kind: 'teammate' } }),
       'not json at all',
     ].join('\n'),
   );
 
   const first = here.sz('heard', 'old.jsonl');
   assert.equal(first.code, 0, first.out);
-  assert.match(first.out, /친 말 2개 가운데 2개를 장부에 넣었다\. 다른 폴더에서 친 말 1개는 넣지 않았다/);
+  assert.match(first.out, /친 말 4개 가운데 4개를 장부에 넣었다\. 다른 폴더에서 친 말 1개는 넣지 않았다\. 프로그램이 연 세션이 받은 말 1개는 넣지 않았다/);
   assert.deepEqual(
     here.view().words.map((said) => said.text),
-    ['제목은 크게', '/x:go 표는 빼고', '초안부터 다시 보자'],
+    ['제목은 크게', '/x:go 표는 빼고', '일하는 중에 친 말', '그림과 함께 친 말', '초안부터 다시 보자'],
     'older words come before the ones the hook heard, whatever row they sit in',
   );
   assert.equal(here.ledger().find((record) => record.text === '제목은 크게').from, 'old-1');
   assert.match(here.sz('status').out, / 기록에서 {2}"제목은 크게"/);
 
   const again = here.sz('heard', 'old.jsonl');
-  assert.match(again.out, /0개를 장부에 넣었다 \(2개는 이미 있었다\)/);
-  assert.equal(here.view().words.length, 3);
+  assert.match(again.out, /0개를 장부에 넣었다 \(4개는 이미 있었다\)/);
+  assert.equal(here.view().words.length, 5);
 
   // An answer is still the newest thing the owner typed, and an old word is no yes to a file made since.
   here.write('draft.md', '제목');
