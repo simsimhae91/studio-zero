@@ -19,7 +19,9 @@
 | OrbStack 2.2.5 | 컨테이너 | `orb`, `docker` | 설치됨 2026-12-03. 명령 샌드박스 안에서는 닿지 않는다 |
 | Godot 4.6.2 | 게임 엔진 | `~/.local/bin/godot` | 설치됨 2026-12-03 |
 | Unity 6000.3.29f1 | 게임 엔진 | Unity Hub, 세션의 unity 스킬 | 설치됨 2026-12-03. 2026-11-24 에 1인칭 3D 4인 협동을 이 Mac 에서 만들어 본 기록이 있다 (`refs/game-facts.md`) |
-| Aseprite 1.3.18.6 | 도트 그림과 스프라이트 | `/Applications/Aseprite.app/Contents/MacOS/aseprite -b …` | 설치됨 2026-12-03. 연결(MCP)은 Codex 에만 설정돼 있고 Claude Code 세션에는 없다 |
+| Aseprite 1.3.18.6 | 도트 그림과 스프라이트 | 세션의 aseprite 연결, 또는 `/Applications/Aseprite.app/Contents/MacOS/aseprite -b …` | 연결 확인 2026-12-03: Claude Code 와 Codex 양쪽 (`~/.local/share/aseprite-mcp`) |
+| sz-keys | 키체인의 주인 키를 이름으로 명령에 넘긴다. 값은 출력에서 가려진다 | `sz-keys list`, `need <id>…`, `run <NAME>=<id>… -- <명령>…`. 넣기(`set`)는 주인만 | 돌려 봄 2026-12-03. 명령 샌드박스 밖 |
+| sz-login | 카카오·Google 로그인 중계와 백엔드 등록 | `sz-login address`, `register --api <주소> [--dir <폴더>]`, `relay start\|stop\|status` | 중계 켜고 끄기 돌려 봄 2026-12-03. 사람 로그인은 새 도구로 안 해 봄. 사실은 `refs/login.md` |
 | Blender 5.2.1 LTS | 3D | 세션의 blender 연결 | 설치됨 2026-12-03. 연결은 Claude Code 와 Codex 양쪽에 설정돼 있다. 그림·영상·3D 생성 기능은 돈이 들어 주인이 요청할 때만 쓴다 |
 
 ## 2. 자료와 연결
@@ -30,6 +32,7 @@
 | Mobbin | 출시된 앱·웹 화면과 흐름 검색 | 세션의 Mobbin 연결 | 사용 가능 2026-12-03 (검색 응답). 구독 필요. 헤드리스 `claude -p` 에는 없었다 (2026-11-17) |
 | Refero | 출시된 웹·앱 화면과 스타일 검색 | 세션의 refero 연결 | 사용 가능 2026-12-03 (검색 응답). 한국 앱은 찾지 못했다 (2026-11-17) |
 | Steam 상점 | 비슷한 게임의 화면과 트레일러 | `sz-film sheet steam:<앱 번호>` | 돌려 봄 2026-12-03 |
+| 게임 기획 책 볼트 | 『몰입을 설계하는 게임 기획』. 난이도, 전투 수치, 감정 연출, 페이싱, 성장, 보상, 과금을 정할 때 책의 해당 절을 근거로 쓴다 | 먼저 `/Volumes/DEV-SSD/Archives/pdfs/몰입을 설계하는 게임 기획_개발참고.md`(작업별 지도), 볼트는 같은 폴더의 `몰입을 설계하는 게임 기획_obsidian/` | 사용 가능 2026-12-03 (노트 168개). 외장 SSD 가 연결돼 있어야 한다. 읽기만 한다 |
 | 저장된 키 | 카카오·구글 로그인, 공공데이터, 모델 | macOS 키체인 서비스 `studio-zero`: `login/kakao/client-id`, `login/kakao/client-secret`, `login/google/client-id`, `login/google/client-secret`, `data/data-go-kr/service-key`, `model/anthropic/api-key` | 있음 2026-12-03 (값은 읽지 않고 있는지만 봄). `model/openai/api-key` 는 없다. 키체인을 직접 읽으면 값이 세션 기록에 남으므로 직접 읽지 않는다 |
 
 ## 3. 고르는 순서
@@ -39,7 +42,6 @@
 
 ## 4. 지금 안 되는 것
 
-- 카카오·구글 로그인: 키는 있지만, 키를 서버에 넘기는 명령과 로그인 중계가 이 플러그인에 아직 없다 (2026-12-03, 옮겨 오는 중). 이전 하네스에는 있었다 (`archive/main-2026-12-03` 의 `packages/eyes/src/secrets.ts`, `login.ts`, `login-relay.ts`).
+- 카카오·구글 로그인: 도구는 옮겨 왔고 키 넘기기와 중계는 확인했다 (2026-12-03). 사람이 끝까지 로그인하는 것은 새 도구로 안 해 봄
 - 브라우저에서 도는 시안을 프레임마다 녹화하기: 없음 (2026-12-03). 브라우저 도구로 찍은 프레임 폴더나 화면 녹화 파일을 `sz-film` 에 넣는다.
-- Claude Code 세션의 Aseprite 연결: 없음 (2026-12-03). 명령줄로는 쓸 수 있다.
 - Codex 에서 sz 의 게이트: 확인하지 않았다 (2026-12-03). 게이트는 Claude Code 의 훅에 기대고 있다.
