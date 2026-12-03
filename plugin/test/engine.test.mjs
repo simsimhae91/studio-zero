@@ -614,6 +614,21 @@ test("heard takes in what the owner typed here before there was a ledger, from t
   here.done();
 });
 
+test('a very long message is kept whole and shown cut short, with where the whole of it is', () => {
+  const here = project(THING);
+  const long = `이 대화를 읽고 정리합니다\n${'가나다라마바사아자차'.repeat(400)}\n맨 끝의 한마디`;
+  here.owner(long);
+  here.sz('start', 'shelf/thing.md');
+  here.owner('짧은 말은 그대로');
+  assert.equal(here.view().words[0].text, long, 'the ledger and the judge of what was entrusted have all of it');
+  const status = here.sz('status').out;
+  assert.match(status, /이 대화를 읽고 정리합니다/);
+  assert.doesNotMatch(status, /맨 끝의 한마디/);
+  assert.match(status, new RegExp(`${long.length}자 가운데 앞 2000자\\. 전체는 \\.sz/ledger\\.jsonl 에서 heardAt 이 \\S+ 인 said 줄의 text`));
+  assert.match(status, /"짧은 말은 그대로"/);
+  here.done();
+});
+
 test('the engine names no domain: its code holds no word of any lifecycle it will ever run', () => {
   const words = /product|prototype|brief|game|novel|video|marketing|world|concept|document|improve|release|worth|제품|시안|브리프|게임|소설|영상|마케팅|세계관|컨셉|문서/i;
   for (const file of ['engine/core.mjs', 'engine/cli.mjs', 'hooks/gate.mjs', 'bin/sz']) {

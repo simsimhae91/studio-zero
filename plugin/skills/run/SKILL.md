@@ -12,7 +12,7 @@ A lifecycle says what is made and what has to be true of it before the work is d
 - `sz list` shows the lifecycles and whether each has ever been run to the end. `sz start <name>` starts a work in the current folder; run it at the project's root, before you change anything, because what the work changes is counted from there. A lifecycle file of the owner's own is started by its path (`sz start <path>.md`). Where the owner named no lifecycle, choose the one whose first line fits and say which you chose.
 - A folder that already has `.sz/lifecycle.md` keeps its own copy. `sz start` with no name starts the next piece of work under it.
 - A work that was under way before sz was started here has the owner's words in Claude Code's session records, not in the ledger. `sz heard <session .jsonl>…` takes in what they typed in this folder; after that those words are theirs for this work like any other. Use it once, when an existing work is brought under a lifecycle, and only with the records of sessions that were about this work.
-- `sz status` shows everything at any time: what blocks, what was looked at and by whom, the recommended path, and the owner's words for this work exactly as they typed them.
+- `sz status` shows everything at any time: what blocks, what was looked at and by whom, the recommended path, and the owner's words for this work exactly as they typed them. A very long message is cut short there and says where its whole text is.
 - The format is in `LIFECYCLE.md` beside the lifecycles (`sz list` prints the folder).
 
 ## What done means

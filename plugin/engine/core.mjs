@@ -452,6 +452,13 @@ const clip = (text, most = 160) => {
   return flat.length > most ? `${flat.slice(0, most - 1)}…` : flat;
 };
 
+// A long paste is said once, not every time the status is asked for: the ledger keeps the whole of it.
+const LONG = 2000;
+const shown = (said) =>
+  said.text.length <= LONG
+    ? JSON.stringify(said.text)
+    : `${JSON.stringify(`${said.text.slice(0, LONG)}…`)} (${said.text.length}자 가운데 앞 ${LONG}자. 전체는 .sz/ledger.jsonl 에서 heardAt 이 ${said.heardAt ?? said.t} 인 said 줄의 text)`;
+
 function stateWords(line) {
   if (line.state === 'stale') return `${STATE.stale}(그때 ${STATE[line.last.result]})`;
   return STATE[line.state];
@@ -516,7 +523,7 @@ export function renderStatus(view) {
   if (view.open) {
     out.push('', '주인이 이번 일에 한 말 (친 그대로. 훅이 받아 적었고, "기록에서"는 sz 를 시작하기 전 세션의 기록에서 가져온 것)');
     if (view.words.length === 0) out.push('  (없음)');
-    for (const said of view.words) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${JSON.stringify(said.text)}`);
+    for (const said of view.words) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${shown(said)}`);
     const items = view.asked.last?.items;
     if (Array.isArray(items) && items.length > 0) {
       out.push('', `맡긴 일에 대한 마지막 판정 (${stateWords(view.asked)})`);

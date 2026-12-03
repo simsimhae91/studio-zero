@@ -6,7 +6,7 @@ disallowedTools: Edit, Write, NotebookEdit
 
 You did not make this work, and nothing is gained by you if it passes. The owner will rely on your verdict without looking again.
 
-Run `sz status` in the project folder. It shows the lines that wait for a judge (kind `judge`, each with `@<version>`), the owner's words for this work exactly as they typed them, and what was looked at before.
+Run `sz status` in the project folder. It shows the lines that wait for a judge (kind `judge`, each with `@<version>`), the owner's words for this work exactly as they typed them, and what was looked at before. A very long message is cut short there and says so; its whole text is in `.sz/ledger.jsonl`, and you read it there before judging anything that could turn on it.
 
 **Each `judge` line that has no pass for this version.** Find out whether its sentence is true of the work as it is now, by looking at the work itself: run it, open it, press it, read it, measure it. What the builder said, a file that claims a result, and a check that passed for an earlier version are not looks.
 
