@@ -151,6 +151,21 @@ test('files: a folder stands for what is in it, and the ledger, .git and node_mo
   p.done();
 });
 
+test("a pattern that begins with ! takes files away from its own list, so one stage can be everything but the others' work", () => {
+  const p = project(`# both\n둘\n\n## art\ngoal: 그림이 있다\nartifact: art/**\n\n## build\ngoal: 돌아간다\nartifact: **, !art/**, .sz/sim.md\nmust:\n- judge: 켜진다\n`);
+  p.owner('그림만 그려 줘');
+  p.sz('start', 'shelf/thing.md');
+  const before = p.line('build.m1').hash;
+  p.write('art/hero.png', 'png');
+  assert.deepEqual(p.view().stages.map((stage) => stage.files.includes('art/hero.png')), [true, false]);
+  assert.equal(p.line('build.m1').hash, before, "another stage's file is not part of this one");
+  assert.equal(p.line('build.m1').blocks, false, 'so making only the art does not call for a look at the build');
+  assert.ok(p.view().asked.files.includes('art/hero.png'), 'the whole work still holds it');
+  p.write('.sz/sim.md', '1000 runs');
+  assert.equal(p.line('build.m1').blocks, true);
+  p.done();
+});
+
 test('start copies the lifecycle, keeps the blocking lines as the owner-confirmed list, and takes the words that asked for the work', () => {
   const p = project(THING);
   p.owner('/sz:run thing 하나 만들어 줘');

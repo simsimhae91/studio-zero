@@ -146,21 +146,35 @@ export function baselineOf(life) {
 const LEDGER = join('.sz', 'ledger.jsonl');
 const NEVER = new Set(['.git', 'node_modules']);
 
-/** The files a list of globs names under root, sorted. A folder stands for everything in it. */
+/**
+ * The files a list of globs names under root, sorted. A folder stands for everything in it, and a pattern that
+ * begins with `!` takes away what it names (so one stage can be "everything but what the other stages make").
+ */
 export function filesOf(root, globs) {
   const found = new Set();
-  const take = (pattern) => {
+  const not = new Set();
+  const take = (pattern, into) => {
     const inside = pattern.startsWith('.sz');
     const exclude = (name) => NEVER.has(name) || (!inside && name === '.sz');
     for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: (dirent) => exclude(dirent.name) })) {
       const rel = relative(root, join(entry.parentPath, entry.name));
       if (rel === '' || rel === LEDGER || rel.split(sep).some((part) => NEVER.has(part))) continue;
-      if (entry.isFile()) found.add(rel);
-      else if (entry.isDirectory() && !pattern.endsWith('**')) take(`${rel}/**`);
+      if (entry.isFile()) into.add(rel);
+      else if (entry.isDirectory() && !pattern.endsWith('**')) take(`${rel}/**`, into);
     }
   };
-  for (const glob of globs) take(glob.replace(/\/+$/, ''));
-  return [...found].sort();
+  for (const glob of globs) {
+    const away = glob.startsWith('!');
+    take((away ? glob.slice(1) : glob).trim().replace(/\/+$/, ''), away ? not : found);
+  }
+  return [...found].filter((file) => !not.has(file)).sort();
+}
+
+/** Every file the stages name, each stage's set joined (a stage's `!` takes away from that stage only), and more. */
+export function workFiles(root, life, more = []) {
+  const all = new Set(life.stages.flatMap((stage) => filesOf(root, stage.artifact)));
+  for (const file of filesOf(root, more.filter((glob) => !glob.startsWith('!')))) all.add(file);
+  return [...all].sort();
 }
 
 /** One hash for a set of files: their paths and what is in them. */
@@ -291,7 +305,6 @@ export function look(root) {
   view.words = view.open ? records.slice(started).filter((record) => record.type === 'said') : [];
   view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told')?.sig ?? null : null;
 
-  const everything = life.stages.flatMap((stage) => stage.artifact);
   view.stages = life.stages.map((stage) => {
     const files = filesOf(root, stage.artifact);
     return { ...stage, files, hash: hashOf(root, files) };
@@ -305,7 +318,7 @@ export function look(root) {
 
   const results = records.filter((record) => record.type === 'result');
   view.lines = life.lines.map((line) => {
-    const files = filesOf(root, line.globs ?? everything);
+    const files = line.globs ? filesOf(root, line.globs) : workFiles(root, life);
     const hash = hashOf(root, files);
     const mine = results.filter((record) => record.key === line.key);
     const valid = mine.findLast((record) => record.hash === hash) ?? null;
@@ -318,7 +331,7 @@ export function look(root) {
   // What the owner entrusted in this work: judged from their words and the work itself.
   const wordsHash = view.words.length === 0 ? 'none' : sha(view.words.map((said) => said.text).join('\n\0\n')).slice(0, 12);
   const lastAsked = view.open ? records.slice(started).findLast((record) => record.type === 'result' && record.key === ASKED.key) ?? null : null;
-  const askedFiles = filesOf(root, [...everything, ...(lastAsked?.saw ?? [])]);
+  const askedFiles = workFiles(root, life, lastAsked?.saw ?? []);
   const askedHash = `${wordsHash}.${hashOf(root, askedFiles)}`;
   view.asked = {
     ...ASKED,

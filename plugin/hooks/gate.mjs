@@ -11,7 +11,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, append, filesOf, findRoot, hashOf, heardFile, look, renderLeft, renderStatus } from '../engine/core.mjs';
+import { ASKED, DO, append, findRoot, hashOf, heardFile, look, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
 // What the harness puts where the owner's message would be: a background task's report, a reminder, a command's
 // echo. Those are a tool's words, not the owner's.
@@ -101,10 +101,9 @@ function subagentStop(call) {
     const result = items.length === 0 ? 'cannot' : items.some((item) => item.result === 'absent') ? 'fail' : items.some((item) => item.result === 'unsure') ? 'cannot' : 'pass';
     const saw = (Array.isArray(asked.saw) ? asked.saw : []).filter((path) => typeof path === 'string' && path.trim() !== '' && !path.startsWith('/') && !path.includes('..'));
     const named = typeof asked.at === 'string' && asked.at.trim() !== '' ? asked.at.trim().replace(/^@/, '') : view.asked.at;
-    const everything = view.life.stages.flatMap((stage) => stage.artifact);
     // Of the version the judge named. If the owner said more or the work changed while it looked, this is already
     // an old look. Otherwise the files it says it relied on become part of what the verdict covers.
-    const hash = named === view.asked.at ? `${view.asked.wordsHash}.${hashOf(root, filesOf(root, [...everything, ...saw]))}` : named;
+    const hash = named === view.asked.at ? `${view.asked.wordsHash}.${hashOf(root, workFiles(root, view.life, saw))}` : named;
     const why = items.length === 0 ? '판정자가 맡긴 일을 하나도 적지 않았다' : items.filter((item) => item.result !== 'present').map((item) => `${item.result}: ${item.item}`).join(' / ');
     append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, agent });
   }
