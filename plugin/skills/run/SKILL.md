@@ -29,11 +29,11 @@ Stages are a recommended path, not a sequence the engine enforces. Start from wh
 
 ## Facts the engine depends on
 
-- Only what the owner types is kept as their words. A choice clicked in a question dialog is not kept, so anything an `ask` line needs is asked in text.
+- Only what the owner types is kept as their words. A choice clicked in a question dialog is not kept, so anything an `ask` line needs, and anything a record will later say the owner decided, is asked in text.
 - A yes counts for the version that was on disk when it was typed. If the file changes afterwards, show the new version and ask again.
 - `.sz/lifecycle.md` is this project's copy. Stages and `done:` lines may be added freely. Removing, rewording, narrowing or adding a blocking line needs the owner's words (`sz answer yes musts`); until then it blocks.
 - `.sz/ledger.jsonl` is written by the engine. Do not edit it.
-- `refs:` on a stage names files of facts a model cannot know: the owner's standing choices, dated figures, which tools are available here. Read the ones your stage names before making what the owner will see.
+- `refs:` on a stage names files of facts a model cannot know: the owner's standing choices and which means are available here. Read the ones your stage names before making what the owner will see. They hold nothing about any one work; what the owner said about another work is not a reason in this one.
 - When you try to stop before done, the hook tells you once what is left. Do what you can. What you cannot do, say to the owner plainly: which lines are open and why. Then stop; that is a stop, not a completion.
 
 ## Reporting
