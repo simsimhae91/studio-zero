@@ -47,7 +47,7 @@ function project(lifecycle) {
       } catch {
         said = { unreadable: ran.stdout };
       }
-      return { code: ran.status, said };
+      return { code: ran.status, said, ...(ran.stderr ? { err: ran.stderr } : {}) };
     },
     owner(text) {
       return here.hook('UserPromptSubmit', { prompt: text });
@@ -270,7 +270,7 @@ test('gate runs the blocking checks that have no pass for this version, and only
 
   let gate = p.sz('gate');
   assert.equal(gate.code, 1);
-  assert.match(gate.out, /거짓 · must\.1/);
+  assert.match(gate.out, /통과 못 함 · must\.1/);
   assert.equal(p.line('must.1').state, 'fail');
   p.write('out/a.txt', 'v1');
   assert.equal(p.line('must.1').state, 'stale', 'a failure of an earlier version is not a failure of this one');
@@ -286,10 +286,10 @@ test('gate runs the blocking checks that have no pass for this version, and only
 
   assert.equal(p.line('draft.d1').state, 'unseen', 'a recommended check is not run unless asked for');
   p.write('draft.md', '본문만\n');
-  assert.match(p.sz('gate', 'draft.d1').out, /거짓 · draft\.d1/);
+  assert.match(p.sz('gate', 'draft.d1').out, /통과 못 함 · draft\.d1/);
   assert.equal(p.line('draft.d1').state, 'fail');
   assert.equal(p.view().blocking.some((line) => line.id === 'draft.d1'), false, 'what a recommended line showed never blocks');
-  assert.match(p.sz('status').out, /관찰 \(권장 줄의 결과\. 완료를 막지 않는다\)\n {2}지금 버전에서 거짓 · draft\.d1/);
+  assert.match(p.sz('status').out, /관찰 \(권장 줄의 결과\. 완료를 막지 않는다\)\n {2}지금 버전에서 통과 못 함 · draft\.d1/);
   assert.equal(p.sz('gate', 'make.m1').code, 2, 'gate does not stand in for a judge');
   p.done();
 });
@@ -440,7 +440,7 @@ test('stop: a list already said is said again, shortly, when the work has change
 
   const first = p.stop();
   assert.equal(first.said.decision, 'block');
-  assert.match(first.said.reason, /make\.m1[^\n]*\n {4}이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz:judge` 를 부른다\. 만드는 중이면 부르지 않는다/, 'the hold itself says when a look is due');
+  assert.match(first.said.reason, /make\.m1[^\n]*\n {4}이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz:judge` 를 부른다\. 만드는 중이면 부르지 않고, 판정자가 보는 동안에는 그 줄이 보는 파일을 고치지 않는다/, 'the hold itself says when a look is due');
   assert.match(first.said.reason, /작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다/);
   assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined, 'nothing changed: let go');
   assert.equal(p.stop().said.decision, undefined, 'and at a later stop with nothing changed');
@@ -631,7 +631,7 @@ test('a lifecycle file that can no longer be read blocks, and the session is tol
   writeFileSync(join(p.root, '.sz/lifecycle.md'), `${THING}\n먼저 초안을 쓰고 그다음에 검토한다\n`);
   const stopped = p.stop();
   assert.equal(stopped.said.decision, 'block');
-  assert.match(stopped.said.reason, /거짓 · format · \.sz\/lifecycle\.md 를 읽을 수 있다\n {4}\d+번 줄: 읽을 수 없는 줄/);
+  assert.match(stopped.said.reason, /통과 못 함 · format · \.sz\/lifecycle\.md 를 읽을 수 있다\n {4}\d+번 줄: 읽을 수 없는 줄/);
   assert.equal(p.sz('gate').code, 1);
   p.done();
 });
@@ -686,7 +686,7 @@ artifact: src/**
   p.sz('gate');
   assert.equal(p.line('must.1').state, 'pass', 'the build passes on the fixed version');
   assert.equal(p.line('must.2').state, 'stale');
-  assert.match(p.sz('status').out, /이전 버전에서 봄\(그때 거짓\) · must\.2/);
+  assert.match(p.sz('status').out, /이전 버전에서 봄\(그때 통과 못 함\) · must\.2/);
   assert.notEqual(p.view().status, 'done');
   assert.equal(p.stop({ last_assistant_message: '고쳤습니다. 빌드도 통과합니다.' }).said.decision, 'block');
 
@@ -780,4 +780,501 @@ test('the engine names no domain: its code holds no word of any lifecycle it wil
     const found = code.split('\n').filter((row) => words.test(row));
     assert.deepEqual(found, [], `${file} names a domain`);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// What a judge finds, how often a line is looked at, and whose words the ledger keeps (2026-12-04)
+
+const ONE = '# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\n';
+const TWO = '# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\n- judge: 결과물의 부분들이 서로 어긋나지 않는다\n';
+const m1 = (p, result, more = {}) => ({ sz: 'verdict', lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result, why: '봤다', ...more }] });
+const launch = (p, prompt, type = 'sz:judge') => p.hook('PreToolUse', { tool_name: 'Agent', tool_input: { description: '판정', prompt, subagent_type: type } });
+/** A judge finds the line false of five versions, one after another. */
+function fiveLooks(p, from = 1) {
+  for (let n = from; n < from + 5; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt:1', what: `빠진 것 ${n}` }] }), { agent_id: `j${n}` });
+  }
+}
+
+test('what one of the session\'s own agents sent is not kept as the owner\'s words, and a row an older engine kept is not read', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  const before = p.ledger().length;
+  p.owner('<agent-message from="a3648c09911129182">\nQuestion on task 4: 어느 파일에 넣을까요?\n</agent-message>');
+  p.owner('[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event.\n\n<task-notification>\n<task-id>a1</task-id>\n</task-notification>');
+  assert.equal(p.ledger().length, before, 'neither is written');
+
+  // The row as an engine before this one wrote it.
+  appendFileSync(join(p.root, '.sz', 'ledger.jsonl'), `${JSON.stringify({ t: new Date().toISOString(), type: 'said', text: '<agent-message from="a1">\n이대로 넘겨도 될까요?\n</agent-message>', heardAt: new Date().toISOString() })}\n`);
+  assert.deepEqual(p.view().words.map((said) => said.text), ['만들어 줘']);
+  assert.doesNotMatch(p.sz('status').out, /agent-message/);
+  // A paste of the owner's is theirs, whatever it is wrapped in.
+  p.owner('<pasted_content id="f7c7">\n길게 붙여 넣은 글\n</pasted_content id="f7c7">\n\n이대로');
+  assert.equal(p.view().words.length, 2);
+  p.done();
+});
+
+test('a judge writes down everything it found, and the line passes when nothing found blocks', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  const long = `두 부분이 같은 값을 다르게 말한다 ${'가나다라마바사아자차'.repeat(20)} 끝`;
+
+  // A list with something that blocks: not a pass, whatever the judge called it.
+  p.judge(m1(p, 'pass', { findings: [{ weight: 'blocks', where: 'out/a.txt:3', what: long }, { weight: 'noted', where: 'out/a.txt:9', what: '두 요약의 반올림이 다르다' }, { weight: '?', where: '', what: '무게를 읽을 수 없는 것' }] }));
+  const taken = p.ledger().at(-1);
+  assert.equal(taken.result, 'fail');
+  assert.equal(taken.gave, 'pass');
+  assert.deepEqual(taken.findings.map((one) => one.weight), ['blocks', 'noted', 'blocks'], 'a weight nobody can read blocks');
+  assert.equal(p.line('make.m1').state, 'fail');
+  const status = p.sz('status').out;
+  assert.match(status, /통과 못 함 · make\.m1[^\n]*\n {4}막는 것 2\n {6}- out\/a\.txt:3 — 두 부분이 같은 값을 다르게 말한다[^\n]* 끝\n {6}- 무게를 읽을 수 없는 것\n {4}넘긴 것 1\n {6}- out\/a\.txt:9 — 두 요약의 반올림이 다르다/, 'every finding is shown whole, with its place');
+  assert.match(p.stop().said.reason, /make\.m1[^\n]*\n {4}막는 것 2 · 넘긴 것 1 \(`sz status` 가 하나씩 보여 준다\)/);
+
+  // False with nothing that blocks is asked about once, and is not written until it is said again.
+  p.write('out/a.txt', 'v2');
+  const rows = p.ledger().length;
+  const asked = p.judge(m1(p, 'fail', { findings: [{ weight: 'noted', where: 'out/a.txt:9', what: '두 요약의 반올림이 다르다' }] }), { agent_id: 'a2' });
+  assert.equal(asked.said.decision, 'block');
+  assert.match(asked.said.reason, /막는 것\(weight "blocks"\)이 하나도 없는 것이 있다: make\.m1/);
+  assert.equal(p.ledger().length, rows);
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'noted', where: 'out/a.txt:9', what: '두 요약의 반올림이 다르다' }] }), { agent_id: 'a2', stop_hook_active: true });
+  assert.equal(p.ledger().at(-1).result, 'fail', 'the hook never gives a pass the judge did not give');
+
+  // Nothing blocks: a pass, and what was noted stays with it, in the status and in the report of done.
+  p.write('out/a.txt', 'v3');
+  p.judge({ ...m1(p, 'pass', { findings: [{ weight: 'noted', where: 'out/a.txt:9', what: '두 요약의 반올림이 다르다' }] }), ...present(p.view()) }, { agent_id: 'a3' });
+  assert.equal(p.line('make.m1').state, 'pass');
+  assert.match(p.sz('status').out, /통과 · make\.m1[^\n]*\n {4}넘긴 것 1\n {6}- out\/a\.txt:9 — 두 요약의 반올림이 다르다/);
+  p.done();
+});
+
+test('a verdict in the older shape, without findings, is read as it was', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  assert.equal(p.judge(m1(p, 'fail')).said, null);
+  assert.equal(p.line('make.m1').state, 'fail');
+  assert.equal('findings' in p.ledger().at(-1), false);
+  p.write('out/a.txt', 'v2');
+  p.judge(m1(p, 'pass'), { agent_id: 'a2' });
+  assert.equal(p.line('make.m1').state, 'pass');
+  p.done();
+});
+
+test('a version a judge found false is not made a pass by another look at the same version', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '쓰는 법이 없다' }] }), { agent_id: 'first' });
+  p.judge(m1(p, 'pass'), { agent_id: 'second' });
+  p.judge(m1(p, 'pass'), { agent_id: 'first' });
+  assert.equal(p.ledger().filter((record) => record.type === 'result').length, 3, 'each is on the record');
+  assert.equal(p.line('make.m1').state, 'fail');
+  assert.match(p.sz('status').out, /통과 못 함 · make\.m1[^\n]*\n {4}막는 것 1\n {6}- out\/a\.txt — 쓰는 법이 없다/, 'and the list to mend is the one that found it false');
+
+  // A pass is of work that changed. And a later look that finds a passed version false is kept.
+  p.write('out/a.txt', 'v2');
+  p.judge(m1(p, 'pass'), { agent_id: 'third' });
+  assert.equal(p.line('make.m1').state, 'pass');
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '다시 보니 빠진 것이 있다' }] }), { agent_id: 'fourth' });
+  assert.equal(p.line('make.m1').state, 'fail');
+  p.done();
+});
+
+test('a judge woken again after its verdict writes the same verdict of the same version once', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  const found = [{ weight: 'blocks', where: 'out/a.txt:1', what: '하나' }];
+  const results = () => p.ledger().filter((record) => record.type === 'result');
+  p.judge(m1(p, 'fail', { findings: found }));
+  p.judge(m1(p, 'fail', { why: '같은 판정을 다시 말한다', findings: found }));
+  p.judge(m1(p, 'fail', { why: '또' }));
+  assert.equal(results().length, 1, 'a shorter telling of the same does not take the place of the list');
+  // It found more: that is the fuller list, and it is kept.
+  p.judge(m1(p, 'fail', { findings: [...found, { weight: 'blocks', where: 'out/a.txt:2', what: '둘' }] }));
+  assert.equal(results().length, 2);
+  assert.match(p.sz('status').out, /막는 것 2\n {6}- out\/a\.txt:1 — 하나\n {6}- out\/a\.txt:2 — 둘/);
+  // The same number of things, one of them another: that is something it had not listed.
+  p.judge(m1(p, 'fail', { findings: [...found, { weight: 'blocks', where: 'out/a.txt:3', what: '셋' }] }));
+  assert.equal(results().length, 3);
+  assert.match(p.sz('status').out, /- out\/a\.txt:3 — 셋/);
+  p.judge(m1(p, 'fail', { findings: [...found, { weight: 'blocks', where: 'out/a.txt:3', what: '셋' }] }));
+  assert.equal(results().length, 3);
+  // Another judge of the same version is another look.
+  p.judge(m1(p, 'fail', { findings: found }), { agent_id: 'other' });
+  assert.equal(results().length, 4);
+  assert.equal(p.line('make.m1').looks, 1, 'and all of it is one version looked at');
+  p.done();
+});
+
+test('five versions found false in a row: the line waits for the owner, and no judge is started for it', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  fiveLooks(p, 1);
+  // Not yet at four, and other words of the owner do not start the count again.
+  const rows = p.ledger();
+  assert.equal(rows.filter((record) => record.type === 'result').length, 5);
+  assert.equal(p.line('make.m1').looks, 5);
+  assert.equal(p.line('make.m1').capped, true);
+  assert.equal(p.view().blocking.find((line) => line.id === 'make.m1').who, 'owner');
+  assert.match(p.sz('status').out, /통과 못 함 · make\.m1[^\n]*\n {4}막는 것 1\n {6}- out\/a\.txt:1 — 빠진 것 5\n {4}서로 다른 버전 5개를 잇달아 봤고 모두 통과하지 못했다\. 판정자를 더 부르지 않는다\./);
+
+  // The session mends and calls the next judge without stopping: this is where it is held.
+  p.write('out/a.txt', 'v6');
+  const refused = launch(p, '작업 폴더는 여기입니다. `sz status` 의 make.m1 줄을 봐 주세요.');
+  assert.equal(refused.code, 2);
+  assert.match(refused.err, /sz: 판정자를 부르지 않았다\.\n {2}make\.m1: 서로 다른 버전 5개를 잇달아 봤고[^\n]*`sz answer no make\.m1`[^\n]*`sz answer yes make\.m1`/);
+  assert.equal(launch(p, '판정을 기다리는 줄을 봐 주세요.').code, 2, 'named none, and every open judge line waits for the owner');
+  assert.equal(launch(p, 'make.m1 을 읽고 요약해 주세요.', 'general-purpose').code, 0, 'only a judge is held');
+
+  // When it stops, it is told once to put it to the owner, though nothing is left for it to do.
+  const told = p.stop();
+  assert.equal(told.said.decision, 'block');
+  assert.match(told.said.reason, /주인의 말이 필요한 것\n {2}이전 버전에서 봄\(그때 통과 못 함\) · make\.m1[^\n]*\n {4}막는 것 1[^\n]*\n {4}서로 다른 버전 5개를 잇달아 봤고/);
+  assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined);
+  assert.equal(p.stop().said.decision, undefined, 'once');
+
+  // What the owner said before that look is not their answer to it.
+  const early = p.sz('answer', 'no', 'make.m1');
+  assert.equal(early.code, 2);
+  assert.match(early.out, /make\.m1: 주인이 마지막으로 말한 것은 이 줄의 마지막 판정보다 앞이다/);
+
+  // They say to keep looking: counted again from here.
+  p.owner('더 봐 주세요');
+  assert.equal(p.sz('answer', 'no', 'make.m1').code, 0);
+  assert.equal(p.ledger().at(-1).type, 'again');
+  assert.equal(p.ledger().at(-1).words, '더 봐 주세요');
+  assert.equal(p.line('make.m1').looks, 0);
+  assert.equal(p.line('make.m1').capped, false);
+  assert.equal(launch(p, 'make.m1 줄을 봐 주세요.').code, 0);
+  assert.equal(p.sz('answer', 'yes', 'make.m1').code, 2, 'a line a judge may still look at is not the owner\'s to pass');
+
+  // Five more. Something they say about anything else does not count the looks again.
+  fiveLooks(p, 7);
+  p.owner('지금 몇 번 봤나요?');
+  assert.equal(p.line('make.m1').capped, true);
+  assert.equal(launch(p, 'make.m1.').code, 2, 'the id at the end of a sentence is the id');
+
+  // They let it through as it is: a pass in their words, shown as theirs, with what was left.
+  p.owner('이대로 넘깁니다');
+  assert.equal(p.sz('answer', 'yes', 'make.m1').code, 0);
+  const through = p.ledger().findLast((record) => record.type === 'result');
+  assert.deepEqual([through.result, through.by, through.kind, through.words], ['pass', 'owner', 'judge', '이대로 넘깁니다']);
+  assert.equal(p.line('make.m1').state, 'pass');
+  assert.match(p.sz('status').out, /주인이 넘김 · make\.m1[^\n]*주인 [^\n]*"이대로 넘깁니다"\n {4}막는 것 1\n {6}- out\/a\.txt:1 — 빠진 것 11/);
+  // A judge whose look of that version comes in afterwards, whatever it says, does not take their word away:
+  // they would have no way to give it again.
+  p.judge(m1(p, 'pass'), { agent_id: 'late' });
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt:1', what: '빠진 것 11' }, { weight: 'blocks', where: 'out/a.txt:2', what: '하나 더' }] }), { agent_id: 'j11' });
+  assert.equal(p.line('make.m1').state, 'pass');
+  assert.match(p.sz('status').out, /주인이 넘김 · make\.m1/);
+  p.done();
+});
+
+test('fewer than five, a pass in between, or a look at nothing: the line stays the judge\'s', () => {
+  const p = project(TWO);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  // Looked at before there was anything to look at.
+  p.judge({ sz: 'verdict', lines: [{ id: 'make.m1', at: 'none', result: 'fail', why: '아직 아무것도 없다' }] });
+  for (let n = 1; n <= 4; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: `빠진 것 ${n}` }] }), { agent_id: `j${n}` });
+  }
+  assert.equal(p.line('make.m1').looks, 4);
+  assert.equal(p.line('make.m1').capped, false);
+  assert.equal(launch(p, 'make.m1 줄을 봐 주세요.').code, 0);
+
+  p.write('out/a.txt', 'v5');
+  p.judge(m1(p, 'pass'), { agent_id: 'j5' });
+  p.write('out/a.txt', 'v6');
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '새로 빠진 것' }] }), { agent_id: 'j6' });
+  assert.equal(p.line('make.m1').looks, 1, 'a pass starts the count again');
+
+  // One line held, the other not: a judge named for the held one is refused, one named for the other is not,
+  // and one named for none goes to the lines that are still a judge's.
+  fiveLooks(p, 7);
+  assert.equal(p.line('make.m1').capped, true);
+  assert.equal(p.line('make.m2').capped, false);
+  const both = launch(p, 'make.m1 과 make.m2 줄을 봐 주세요.');
+  assert.equal(both.code, 2);
+  assert.match(both.err, /다른 줄은 그 id 만 주어 다시 부른다: make\.m2/);
+  assert.equal(launch(p, 'make.m2 줄을 봐 주세요.').code, 0);
+  assert.equal(launch(p, '판정을 기다리는 줄을 봐 주세요.').code, 0);
+  assert.equal(launch(p, 'make.m10 줄을 봐 주세요.').code, 0, 'another id that begins the same way is not this line');
+  p.done();
+});
+
+test('what was entrusted is looked at five times and no more without the owner, like any line a judge looks at', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\n');
+  p.owner('두 안을 비교한 뒤 하나를 만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 1; n <= 5; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge({ sz: 'verdict', asked: { at: p.view().asked.at, items: [{ item: '두 안을 비교', result: 'absent', where: '비교가 없다' }, { item: '하나를 만든다', result: 'present', where: 'out/a.txt' }], saw: [] } }, { agent_id: `j${n}` });
+  }
+  assert.equal(p.view().asked.capped, true);
+  assert.equal(p.view().blocking.find((line) => line.id === 'asked').who, 'owner');
+  assert.equal(launch(p, '`asked` 줄을 봐 주세요.').code, 2);
+  assert.equal(launch(p, 'The owner asked for a comparison. Look at what waits.').code, 2, 'named none, and nothing else is open');
+  assert.equal(launch(p, 'asked 를 봐 주세요.').code, 2);
+  assert.equal(launch(p, 'make 단계와 asked(맡긴 것)를 봐 주세요.').code, 2);
+  p.owner('비교는 없어도 됩니다. 이대로 끝냅니다');
+  const done = p.sz('answer', 'yes', 'asked');
+  assert.equal(done.code, 0);
+  assert.match(done.out, /sz · t · 완료\n필수 1줄 통과\n {2}주인이 넘김 · asked[^\n]*"비교는 없어도 됩니다\. 이대로 끝냅니다"\n {4}맡긴 것 가운데 없는 채로 넘긴 것 1\n {6}- 두 안을 비교 — 비교가 없다/, 'what was let through is in the report');
+  p.done();
+});
+
+test('a pass of a version already found false does not start the count of looks again', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 1; n <= 4; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: `빠진 것 ${n}` }] }), { agent_id: `j${n}` });
+  }
+  p.judge(m1(p, 'pass'), { agent_id: 'another' });
+  assert.equal(p.line('make.m1').state, 'fail');
+  assert.equal(p.line('make.m1').looks, 4);
+  p.write('out/a.txt', 'v5');
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '빠진 것 5' }] }), { agent_id: 'j5' });
+  assert.equal(p.line('make.m1').capped, true);
+  p.done();
+});
+
+test('a recommended line: what was handed on with its pass is shown, and after five looks it waits for the owner too', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\ndone:\n- judge: 결과물이 읽기 쉽다\n');
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  const d1 = (result, findings) => ({ sz: 'verdict', lines: [{ id: 'make.d1', at: p.line('make.d1').hash, result, why: '봤다', findings }] });
+  p.write('out/a.txt', 'v0');
+  p.judge(d1('pass', [{ weight: 'noted', where: 'out/a.txt:4', what: '한 낱말이 두 뜻으로 쓰인다' }]), { agent_id: 'j0' });
+  assert.match(p.sz('status').out, /관찰 \(권장 줄의 결과\. 완료를 막지 않는다\)\n {2}통과 · make\.d1[^\n]*\n {4}넘긴 것 1\n {6}- out\/a\.txt:4 — 한 낱말이 두 뜻으로 쓰인다/);
+
+  for (let n = 1; n <= 5; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge(d1('fail', [{ weight: 'blocks', where: 'out/a.txt', what: `읽히지 않는 곳 ${n}` }]), { agent_id: `j${n}` });
+  }
+  assert.equal(p.line('make.d1').capped, true);
+  assert.equal(p.view().blocking.some((line) => line.id === 'make.d1'), false, 'it still blocks nothing');
+  assert.match(p.sz('status').out, /지금 버전에서 통과 못 함 · make\.d1[^\n]*\n {4}막는 것 1\n {6}- out\/a\.txt — 읽히지 않는 곳 5\n {4}서로 다른 버전 5개를 잇달아 봤고/);
+  assert.equal(launch(p, 'make.d1 줄을 봐 주세요.').code, 2);
+  p.owner('그 줄은 더 봐 주세요');
+  assert.equal(p.sz('answer', 'no', 'make.d1').code, 0);
+  assert.equal(launch(p, 'make.d1 줄을 봐 주세요.').code, 0);
+  p.done();
+});
+
+test('a line that waits for the owner moves only by their word: a verdict on it is not written, however the judge was sent', () => {
+  const p = project(TWO);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  fiveLooks(p, 1);
+  p.write('out/a.txt', 'v6');
+  const rows = p.ledger().length;
+  // Sent for the other line, or for none by name, it looked at the held one too.
+  assert.equal(launch(p, 'make.m2 줄을 봐 주세요.').code, 0);
+  const both = (first) => ({ sz: 'verdict', lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result: first, why: '봤다' }, { id: 'make.m2', at: p.line('make.m2').hash, result: 'pass', why: '봤다' }] });
+  const told = p.judge(both('pass'), { agent_id: 'sent-for-m2' });
+  assert.equal(told.said.decision, 'block');
+  assert.match(told.said.reason, /주인의 말을 기다리는 줄에 대한 판정은 적지 않았다: make\.m1/);
+  assert.deepEqual(p.ledger().slice(rows).map((record) => [record.id, record.result]), [['make.m2', 'pass']], 'the other line is written');
+  assert.equal(p.line('make.m1').capped, true);
+  assert.notEqual(p.line('make.m1').state, 'pass');
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '빠진 것' }] }), { agent_id: 'another', stop_hook_active: true });
+  assert.equal(p.ledger().length, rows + 1, 'nor a look that found it false');
+  // After the owner's word it is a judge's again.
+  p.owner('더 봐 주세요');
+  p.sz('answer', 'no', 'make.m1');
+  p.judge(both('pass'), { agent_id: 'after' });
+  assert.equal(p.line('make.m1').state, 'pass');
+  p.done();
+});
+
+test('a pass a judge also found false of the same version does not start the count again, in either order', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 1; n <= 5; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge(m1(p, 'pass'), { agent_id: `first${n}` });
+    p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: `다시 보니 빠진 것 ${n}` }] }), { agent_id: `second${n}` });
+    assert.equal(p.line('make.m1').looks, n);
+  }
+  assert.equal(p.line('make.m1').capped, true);
+  assert.equal(launch(p, 'make.m1 줄을 봐 주세요.').code, 2);
+  p.done();
+});
+
+test('what the owner let through in one work is the judge\'s to find false in the next, and its looks are counted from the start of that work', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  fiveLooks(p, 1);
+  p.owner('이대로 넘깁니다');
+  // Changed after they spoke: their yes was to what was there when they said it.
+  p.write('out/a.txt', 'v6');
+  const refused = p.sz('answer', 'yes', 'make.m1');
+  assert.equal(refused.code, 2);
+  assert.match(refused.out, /make\.m1: 주인이 마지막으로 말한 뒤에 out\/a\.txt 이 바뀌었다/);
+  p.owner('지금 것으로 넘깁니다');
+  assert.equal(p.sz('answer', 'yes', 'make.m1').code, 0);
+  p.judge({ sz: 'verdict', ...present(p.view()) }, { agent_id: 'last' });
+  p.stop();
+  assert.equal(p.view().status, 'closed');
+
+  p.owner('넘겼던 것을 이번에 고쳐 주세요');
+  p.sz('start', 'shelf/thing.md');
+  assert.match(p.sz('status').out, /주인이 넘김 · make\.m1/, 'unchanged, it is still what they let through');
+  assert.equal(p.line('make.m1').looks, 0);
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '넘겼던 것이 그대로다' }] }), { agent_id: 'next-work' });
+  assert.equal(p.line('make.m1').state, 'fail');
+  assert.equal(p.line('make.m1').looks, 1);
+  p.done();
+});
+
+test('nothing a judge listed is dropped for its shape: an entry nobody can read is kept, and blocks', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  p.judge(m1(p, 'pass', { findings: [{ weight: ' Noted ', where: 'out/a.txt:2', what: '낱말이 두 가지다' }] }));
+  assert.equal(p.ledger().at(-1).result, 'pass', 'a weight written another way is the same weight');
+  assert.equal(p.ledger().at(-1).findings[0].weight, 'noted');
+  p.write('out/a.txt', 'v2');
+  const odd = { findings: [{ weight: 'blocks', description: '쓰는 법이 없다' }, '끝이 잘렸다', null] };
+  const rows = p.ledger().length;
+  const asked = p.judge(m1(p, 'pass', odd), { agent_id: 'a2' });
+  assert.equal(asked.said.decision, 'block', 'asked once to write it in the shape');
+  assert.match(asked.said.reason, /findings 에 읽을 수 없는 항목이 있는 줄이 있다: make\.m1[^\n]*찾은 것이 없으면 빈 목록이다/);
+  assert.equal(p.ledger().length, rows);
+  p.judge(m1(p, 'pass', odd), { agent_id: 'a2', stop_hook_active: true });
+  const row = p.ledger().at(-1);
+  assert.equal(row.result, 'fail');
+  assert.deepEqual(row.findings.map((one) => one.weight), ['blocks', 'blocks']);
+  assert.match(row.findings[0].what, /쓰는 법이 없다/);
+  assert.equal(row.findings[1].what, '끝이 잘렸다');
+  p.done();
+});
+
+test('a look at what was entrusted before there is any work is not one of its five', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\n');
+  p.owner('두 안을 비교한 뒤 하나를 만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 1; n <= 5; n += 1) {
+    p.owner(`하나 더 ${n}`);
+    p.judge({ sz: 'verdict', asked: { at: p.view().asked.at, items: [{ item: '하나를 만든다', result: 'absent', where: '아직 없다' }], saw: [] } }, { agent_id: `j${n}` });
+  }
+  assert.equal(p.view().asked.looks, 0);
+  assert.equal(p.view().asked.capped, false);
+  p.done();
+});
+
+test('a judge whose report was handed back by a tool call, not said as its last message, is read from its own record', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  const report = `make.m1: fail.\n\n\`\`\`json\n${JSON.stringify(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '쓰는 법이 없다' }] }))}\n\`\`\``;
+  const record = join(p.root, 'judge-record.jsonl');
+  writeFileSync(record, [
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '읽는 중이다' }] } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: report } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'Report delivered to your caller.' }] } },
+  ].map((row) => JSON.stringify(row)).join('\n'));
+  const said = p.hook('SubagentStop', { agent_id: 'a1', agent_type: 'sz:judge', last_assistant_message: '', agent_transcript_path: record });
+  assert.equal(said.said, null, 'read, so the judge is not asked again');
+  const row = p.ledger().at(-1);
+  assert.deepEqual([row.id, row.result, row.findings.length], ['make.m1', 'fail', 1]);
+  p.done();
+});
+
+/** A judge's own record, as the harness keeps it: when it began, and what it handed back or said. */
+function judgeRecord(p, name, began, parts = []) {
+  const file = join(p.root, `${name}.jsonl`);
+  writeFileSync(file, [{ type: 'user', timestamp: began, message: { role: 'user', content: '봐 주세요' } }, ...parts.map((content) => ({ type: 'assistant', message: { role: 'assistant', content } }))].map((row) => JSON.stringify(row)).join('\n'));
+  return file;
+}
+
+test('a look already under way when a line came to wait for the owner is written; one sent after is not', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  const before = new Date().toISOString();
+  fiveLooks(p, 1);
+  const held = p.line('make.m1').heldSince;
+  assert.ok(held > before);
+  const rows = () => p.ledger().filter((record) => record.type === 'result').length;
+
+  // The fifth judge, woken again with one more thing found: the owner decides on the whole list.
+  const fuller = m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt:1', what: '빠진 것 5' }, { weight: 'blocks', where: 'out/a.txt:2', what: '하나 더' }] });
+  p.judge(fuller, { agent_id: 'j5', agent_transcript_path: judgeRecord(p, 'j5', before) });
+  assert.equal(rows(), 6);
+  assert.match(p.sz('status').out, /막는 것 2\n {6}- out\/a\.txt:1 — 빠진 것 5\n {6}- out\/a\.txt:2 — 하나 더/);
+
+  // A judge sent after: nothing of it is written.
+  p.write('out/a.txt', 'v6');
+  p.judge(m1(p, 'pass'), { agent_id: 'after', agent_transcript_path: judgeRecord(p, 'after', new Date().toISOString()) });
+  assert.equal(rows(), 6);
+  assert.equal(p.line('make.m1').capped, true);
+
+  // A judge sent before, at newer work, that found it true: the line has passed, and nobody is asked.
+  p.judge(m1(p, 'pass'), { agent_id: 'j6', agent_transcript_path: judgeRecord(p, 'j6', before) });
+  assert.equal(rows(), 7);
+  assert.equal(p.line('make.m1').state, 'pass');
+  assert.equal(p.line('make.m1').capped, false);
+  p.done();
+});
+
+test('a pass that is not of the version the line was at is not the line passing: the count goes on', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 1; n <= 4; n += 1) {
+    p.write('out/a.txt', `v${n}`);
+    p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: `빠진 것 ${n}` }] }), { agent_id: `j${n}` });
+  }
+  const pass = (at) => ({ sz: 'verdict', lines: [{ id: 'make.m1', at, result: 'pass', why: '봤다' }] });
+  p.judge(pass('make.m1@0123abcd'), { agent_id: 'miscopied' });
+  p.judge(pass('none'), { agent_id: 'of-nothing' });
+  p.judge(pass('0123456789ab'), { agent_id: 'of-another-version' });
+  assert.equal(p.ledger().at(-1).late, true);
+  assert.equal(p.line('make.m1').state, 'fail');
+  assert.equal(p.line('make.m1').looks, 4);
+  p.write('out/a.txt', 'v5');
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '빠진 것 5' }] }), { agent_id: 'j5' });
+  assert.equal(p.line('make.m1').capped, true);
+  p.done();
+});
+
+test('what a judge handed back is its report, whatever text stands near it', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  const block = (verdict) => `\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\``;
+  const final = m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '쓰는 법이 없다' }] });
+  const handed = (text) => [{ type: 'tool_use', name: 'SubagentHandback', input: { message: text } }];
+  // A draft said as text, then the report handed back.
+  const draft = judgeRecord(p, 'draft', new Date().toISOString(), [[{ type: 'text', text: `아직 보는 중이다\n${block(m1(p, 'pass'))}` }], handed(`다 봤다\n${block(final)}`)]);
+  p.hook('SubagentStop', { agent_id: 'a1', agent_type: 'sz:judge', last_assistant_message: `아직 보는 중이다\n${block(m1(p, 'pass'))}`, agent_transcript_path: draft });
+  assert.equal(p.ledger().at(-1).result, 'fail');
+  // The report handed back, then a closing line with no verdict in it.
+  p.write('out/a.txt', 'v2');
+  const second = m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '아직 없다' }] });
+  const closing = judgeRecord(p, 'closing', new Date().toISOString(), [handed(block(second)), [{ type: 'text', text: '보고를 넘겼다.' }]]);
+  const said = p.hook('SubagentStop', { agent_id: 'a2', agent_type: 'sz:judge', last_assistant_message: '보고를 넘겼다.', agent_transcript_path: closing });
+  assert.equal(said.said, null);
+  assert.equal(p.ledger().at(-1).findings[0].what, '아직 없다');
+  p.done();
 });

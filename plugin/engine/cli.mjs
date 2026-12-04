@@ -1,12 +1,13 @@
 // sz: start · status · gate · answer · heard · list. Nothing here writes a pass on the session's word: `gate` writes
-// what a command's exit code said, `answer` writes the words the owner typed, as the hook kept them, and `heard`
-// takes in what they typed before the work had a ledger, from Claude Code's own record of the session.
+// what a command's exit code said, `answer` writes the words the owner typed, as the hook kept them (to a line that
+// asks them, and to a judge line that has had its looks), and `heard` takes in what they typed before the work had a
+// ledger, from Claude Code's own record of the session.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MUSTS, append, baselineOf, findRoot, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn } from './core.mjs';
+import { ASKED, LOOKS, MUSTS, append, baselineOf, findRoot, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn } from './core.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
 const say = (text) => process.stdout.write(`${text}\n`);
@@ -118,7 +119,7 @@ function gate(ids) {
   } else targets = view.lines.filter((line) => line.kind === 'check' && line.blocks && line.state !== 'pass');
   for (const line of targets) {
     const record = run(root, line);
-    say(`${record.result === 'pass' ? '통과' : record.result === 'fail' ? '거짓' : '확인 못 함'} · ${line.id} · \`${line.text}\` — exit ${record.exit}${record.out ? `\n${record.out.split('\n').slice(-12).map((row) => `    ${row}`).join('\n')}` : ''}`);
+    say(`${record.result === 'pass' ? '통과' : record.result === 'fail' ? '통과 못 함' : '확인 못 함'} · ${line.id} · \`${line.text}\` — exit ${record.exit}${record.out ? `\n${record.out.split('\n').slice(-12).map((row) => `    ${row}`).join('\n')}` : ''}`);
   }
   const after = closeIfDone(root);
   if (after.closed) return;
@@ -135,7 +136,10 @@ function answer(word, ids) {
   if (!view.open) refuse('진행 중인 일이 없다.');
   const said = view.words.at(-1);
   if (!said) refuse('주인이 이번 일에 친 말이 장부에 없다. 주인이 직접 답한 뒤에 다시 부른다.');
-  const waiting = [...view.lines.filter((line) => line.kind === 'ask' && line.state !== 'pass' && line.files.length > 0), ...(view.mustChange ? [{ ...MUSTS }] : [])];
+  // A judge line that has been looked at as often as a line is looked at waits for the owner like a line that asks
+  // them: yes lets it through as it is, no has it looked at again.
+  const held = [...view.lines, view.asked].filter((line) => line.kind === 'judge' && line.capped);
+  const waiting = [...view.lines.filter((line) => line.kind === 'ask' && line.state !== 'pass' && line.files.length > 0), ...held, ...(view.mustChange ? [{ ...MUSTS }] : [])];
   let targets;
   if (ids.length === 0) {
     const blocking = waiting.filter((line) => line.key === MUSTS.key || line.blocks);
@@ -144,8 +148,9 @@ function answer(word, ids) {
   } else {
     targets = ids.map((id) => {
       if (id === MUSTS.id) return view.mustChange ? { ...MUSTS } : refuse('필수 목록은 주인이 확인한 것과 같다.');
-      const line = view.lines.find((one) => one.id === id) ?? refuse(`그런 줄이 없다: ${id}`);
-      if (line.kind !== 'ask') refuse(`${id} 는 주인에게 묻는 줄이 아니다 (${line.kind}).`);
+      const line = (id === ASKED.id ? view.asked : view.lines.find((one) => one.id === id)) ?? refuse(`그런 줄이 없다: ${id}`);
+      if (line.kind === 'judge' && !line.capped) refuse(`${id} 는 판정자가 보는 줄이다. 주인이 답하는 것은 서로 다른 버전 ${LOOKS}개를 잇달아 보고도 통과하지 못한 줄뿐이다 (지금 ${line.looks}개).`);
+      if (line.kind !== 'ask' && line.kind !== 'judge') refuse(`${id} 는 주인에게 묻는 줄이 아니다 (${line.kind}).`);
       return line;
     });
   }
@@ -156,10 +161,23 @@ function answer(word, ids) {
       else say('필수 목록을 주인이 확인한 것으로 되돌린다:\n' + renderLeft({ ...view, blocking: view.blocking.filter((one) => one.key === MUSTS.key) }));
       continue;
     }
+    // The owner's word on a line that has had its looks is a word about what the last look found: typed after it.
+    if (line.kind === 'judge' && line.last && Date.parse(line.last.t) > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 것은 이 줄의 마지막 판정보다 앞이다. 그 판정이 찾은 것을 주인에게 보여 주고 답을 받는다.`);
+    if (line.kind === 'judge' && word === 'no') {
+      // Keep looking: the count starts again from here.
+      append(root, { type: 'again', key: line.key, id: line.id, words: said.text, saidAt: said.heardAt ?? said.t });
+      continue;
+    }
     if (line.files.length === 0) refuse(`${line.id}: 주인이 볼 것이 아직 없다 (${(line.globs ?? []).join(', ')}).`);
     // A yes is a yes to what was there when it was said.
     const changed = newestChange(root, line.files);
     if (changed.at > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 뒤에 ${changed.file} 이 바뀌었다. 지금 버전을 본 주인의 말이 없다. 주인에게 지금 것을 보여 주고 답을 받는다.`);
+    if (line.kind === 'judge') {
+      // Let through as it is, in the owner's words. What the last look found stays on the record with it.
+      const found = (line.valid ?? line.last)?.findings;
+      append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result: 'pass', hash: line.hash, by: 'owner', words: said.text, saidAt: said.heardAt ?? said.t, ...(Array.isArray(found) ? { findings: found } : {}), ...(line.key === ASKED.key ? { items: line.last?.items ?? [], saw: line.last?.saw ?? [] } : {}) });
+      continue;
+    }
     append(root, { type: 'result', key: line.key, id: line.id, kind: 'ask', result: word === 'yes' ? 'pass' : 'fail', hash: line.hash, by: 'owner', words: said.text, saidAt: said.heardAt ?? said.t });
   }
   const after = closeIfDone(root);
@@ -210,7 +228,7 @@ else {
   start [<이름|파일>]   이 폴더에서 일을 시작한다. 이름 없이 부르면 이 폴더의 절차로 새 일을 시작한다
   status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
   gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
-  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다
+  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다. 판정자가 여러 번 보고도 통과하지 못해 주인을 기다리는 judge 줄에는 yes 가 이대로 넘김, no 가 더 봄이다
   heard <세션 기록…>   sz 를 시작하기 전에 주인이 이 폴더에서 친 말을 Claude Code 의 세션 기록(.jsonl)에서 장부로 가져온다`);
   if (command && command !== 'help' && command !== '--help') process.exit(2);
 }
