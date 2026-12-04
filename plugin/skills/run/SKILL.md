@@ -20,9 +20,9 @@ A lifecycle says what is made and what has to be true of it before the work is d
 Done is the engine's word: every blocking line has a pass for the files as they are now. Nothing you say makes a line pass, and there is no command for it.
 
 - A `check` line is a command. `sz gate` runs the blocking ones that have no pass for this version and records the exit code. `sz gate <id>` runs any check you name.
-- A `judge` line is looked at by the `sz:judge` agent, which did not make the work. Launch it; it reads `sz status` itself. Say nothing to it about whether the work is right. The hook records its verdict.
+- A `judge` line is looked at by the `sz:judge` agent, which did not make the work. Launch it when the work a line is about is finished, and name the ids of the lines to look at; it reads `sz status` itself. A line you do not name stays open, and a look at something that is not made yet tells nobody anything. Say nothing to it about whether the work is right. The hook records its verdict.
 - An `ask` line is the owner's. Put what they need to look at in front of them and ask in plain text. After they type an answer, `sz answer yes|no <id>` attaches their words.
-- `asked` is on every work: the judge reads what the owner typed and says, item by item, whether the work shows it, including how they asked for it to be done.
+- `asked` is on every work: the judge reads what the owner typed and says, item by item, whether the work shows it, including how they asked for it to be done. It is the last look: name it when you believe everything they entrusted is in the work. While another line waits for you or for the owner, the engine does not count it as yours to do, and you are not held for it when you stop to wait for them.
 
 A pass stays good while the files that line looks at are unchanged, so nothing unchanged is looked at twice. A line marked 이전 버전에서 봄 was seen of an earlier version and has to be seen again.
 
@@ -35,7 +35,7 @@ Stages are a recommended path, not a sequence the engine enforces. Start from wh
 - `.sz/lifecycle.md` is this project's copy. Stages and `done:` lines may be added freely. Removing, rewording, narrowing or adding a blocking line needs the owner's words (`sz answer yes musts`); until then it blocks.
 - `.sz/ledger.jsonl` is written by the engine. Do not edit it.
 - `refs:` on a stage names files of facts a model cannot know: the owner's standing choices and which means are available here. Read the ones your stage names before making what the owner will see. They hold nothing about any one work; what the owner said about another work is not a reason in this one.
-- When you try to stop before done, the hook tells you once what is left. Do what you can. What you cannot do, say to the owner plainly: which lines are open and why. Then stop; that is a stop, not a completion.
+- When you try to stop before done, the hook tells you once what is left. Do what you can. A line about something you have not made yet is left to make, not something to have judged now. What you cannot do, say to the owner plainly: which lines are open and why. Then stop; that is a stop, not a completion.
 
 ## Reporting
 

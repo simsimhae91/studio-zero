@@ -384,6 +384,7 @@ export function typedIn(log, root) {
 const DO = 'do'; // the session can move it: run the gate, call the judge, mend what is wrong
 const OWNER = 'owner'; // only words the owner types can move it
 const CANNOT = 'cannot'; // somebody tried to look and could not
+const LATER = 'later'; // the last look: it waits while anything else still blocks
 
 /**
  * Everything the commands and the hook say comes from this. Nothing is stored about "the current stage": what
@@ -460,11 +461,17 @@ export function look(root) {
 
   view.blocking = [];
   if (view.open) {
+    // What the owner entrusted is the last look. While a line still waits for the session or for the owner, the work
+    // is not whole and a look could only say so: it is not yet the session's to do, and a session that waits for the
+    // owner is not held for it. A line nobody had the means to look at does not make it wait: the work is as whole
+    // as it can be made here. A look of this version that found something missing is the session's to mend.
+    const more = view.lines.some((line) => line.blocks && line.state !== 'pass' && line.state !== 'cannot') || view.mustChange !== null || life.errors.length > 0;
     for (const line of [...view.lines, view.asked]) {
       if (!line.blocks || line.state === 'pass') continue;
       let who = DO;
       if (line.state === 'cannot') who = CANNOT;
       else if (line.key === ASKED.key && view.words.length === 0) who = OWNER;
+      else if (line.key === ASKED.key && line.state !== 'fail' && more) who = LATER;
       else if (line.kind === 'ask' && line.state !== 'fail' && line.files.length > 0) who = OWNER;
       view.blocking.push({ ...line, who });
     }
@@ -556,7 +563,10 @@ export function renderStatus(view) {
   const blocking = [...view.lines.filter((line) => line.blocks), ...(view.open ? [view.asked] : [])];
   out.push('', '완료를 막는 것');
   if (blocking.length === 0 && !view.mustChange) out.push('  (없음)');
-  for (const line of blocking) out.push(`  ${lineRow(line)}`);
+  for (const line of blocking) {
+    out.push(`  ${lineRow(line)}`);
+    if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${LAST_LOOK}`);
+  }
   if (view.mustChange) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange));
 
   out.push('', '권장 경로 (순서와 범위는 일에 맞게 고른다)');
@@ -588,6 +598,8 @@ export function renderStatus(view) {
   return out.join('\n');
 }
 
+const LAST_LOOK = '마지막에 보는 줄이다. 다른 막는 줄이 모두 통과한 뒤에 본다';
+const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다. 빠진 것이 있으면 그것부터 만든다';
 const HOW = {
   check: '`sz gate` 가 명령을 돌려서 적는다',
   judge: '`sz:judge` 에이전트가 직접 보고 말하면 훅이 적는다',
@@ -607,14 +619,16 @@ export function renderLeft(view) {
       else if (line.key === FORMAT.key) out.push(`  ${STATE.fail} · ${FORMAT.id} · ${FORMAT.text}`, ...view.errors.map((error) => `    ${error.line}번 줄: ${error.message}`));
       else {
         out.push(`  ${lineRow(line)}`);
-        if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : HOW[line.kind]}`);
+        if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : line.key === ASKED.key ? WHOLE : HOW[line.kind]}`);
         else if (who === OWNER) out.push(`    ${HOW.ask}`);
+        else if (who === LATER) out.push(`    ${LAST_LOOK}`);
       }
     }
   };
   group(DO, '세션이 할 수 있는 것');
   group(OWNER, '주인의 말이 필요한 것');
   group(CANNOT, '확인하지 못한 것');
+  group(LATER, '다른 줄이 통과한 뒤에 볼 것');
   return out.join('\n');
 }
 
@@ -634,4 +648,4 @@ export function renderDone(view) {
   return out.join('\n');
 }
 
-export { DO, OWNER, CANNOT, STATE, STATUS, newestChange, sha };
+export { DO, OWNER, CANNOT, LATER, STATE, STATUS, newestChange, sha };

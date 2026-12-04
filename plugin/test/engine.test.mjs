@@ -229,7 +229,7 @@ test("a stage's must applies once this work makes that stage's artifact; before 
   assert.deepEqual(p.view().blocking.map((line) => line.id), ['must.1', 'asked']);
   p.write('draft.md', '제목\n');
   assert.equal(p.line('draft.m1').blocks, true);
-  assert.deepEqual(p.view().blocking.map((line) => [line.id, line.who]), [['must.1', 'do'], ['draft.m1', 'owner'], ['asked', 'do']]);
+  assert.deepEqual(p.view().blocking.map((line) => [line.id, line.who]), [['must.1', 'do'], ['draft.m1', 'owner'], ['asked', 'later']]);
   p.done();
 });
 
@@ -421,7 +421,7 @@ test('stop: the list is said once, a second stop is let through and written nowh
   assert.match(first.said.reason, /세션이 할 수 있는 것\n {2}본 적 없음 · must\.1 · check `test -f out\/a\.txt`/);
   const second = p.stop({ stop_hook_active: true });
   assert.equal(second.said.decision, undefined);
-  assert.match(second.said.systemMessage, /sz thing: 완료 아님 — must\.1\(남음\), asked\(남음\)/);
+  assert.match(second.said.systemMessage, /sz thing: 완료 아님 — must\.1\(남음\), asked\(끝에 봄\)/);
   assert.equal(p.ledger().some((record) => record.type === 'result'), false, 'stopping writes no result');
   assert.equal(p.view().open, true);
 
@@ -429,6 +429,49 @@ test('stop: the list is said once, a second stop is let through and written nowh
   p.sz('gate');
   assert.equal(p.stop().said.decision, 'block', 'a list that changed is said again');
   assert.equal(p.stop().said.decision, undefined);
+  p.done();
+});
+
+test("what the owner entrusted is the last look: while anything else blocks it is not the session's to do, and a session that waits for the owner is not held for it", () => {
+  const p = project('# t\n## draft\ngoal: 초안이 있다\nartifact: draft.md\nmust:\n- judge: 초안만 받은 사람이 결과물을 만들 수 있다\n- ask: 주인이 초안을 보고 이대로 가자고 했다\n\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\n');
+  p.owner('초안부터 보여 주고 결과물까지 만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('draft.md', '초안');
+  const who = () => Object.fromEntries(p.view().blocking.map((line) => [line.id, line.who]));
+  assert.deepEqual(who(), { 'draft.m1': 'do', 'draft.m2': 'owner', asked: 'later' });
+  assert.match(p.sz('status').out, /본 적 없음 · asked @\S+ · judge [^\n]*\n {4}마지막에 보는 줄이다\. 다른 막는 줄이 모두 통과한 뒤에 본다/);
+  const held = p.stop();
+  assert.equal(held.said.decision, 'block', 'a line the session can have looked at is still said');
+  assert.match(held.said.reason, /세션이 할 수 있는 것\n {2}본 적 없음 · draft\.m1 /);
+  assert.match(held.said.reason, /다른 줄이 통과한 뒤에 볼 것\n {2}본 적 없음 · asked /);
+  assert.doesNotMatch(held.said.reason.split('주인의 말이 필요한 것')[0], /asked/, 'not among what the session can do now');
+
+  // The draft has been looked at and waits for the owner: nothing is the session's to do, and it is let go.
+  p.judge({ sz: 'verdict', lines: [{ id: 'draft.m1', at: p.line('draft.m1').hash, result: 'pass', why: '만들 수 있다' }] });
+  assert.equal(p.view().status, 'stopped');
+  const waiting = p.stop();
+  assert.equal(waiting.said.decision, undefined);
+  assert.match(waiting.said.systemMessage, /sz t: 멈춤 — draft\.m2\(주인 답 대기\), asked\(끝에 봄\)/);
+  assert.equal(p.ledger().some((record) => record.key === 'asked'), false, 'nobody was sent to look for a result that is not made yet');
+
+  // Once nothing else blocks, it is the one thing left to do, and a stop is held for it.
+  p.owner('좋아, 이대로 가자');
+  assert.equal(p.sz('answer', 'yes', 'draft.m2').code, 0);
+  assert.deepEqual(who(), { asked: 'do' });
+  const last = p.stop();
+  assert.equal(last.said.decision, 'block');
+  assert.match(last.said.reason, /asked [^\n]*\n {4}맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다\. 빠진 것이 있으면 그것부터 만든다/, 'said as a look for when the work is whole, not as one more thing to have judged now');
+
+  // The result is made: its own line comes first again.
+  p.write('out/a.txt', '결과물');
+  assert.deepEqual(who(), { 'make.m1': 'do', asked: 'later' });
+  p.judge({ sz: 'verdict', lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result: 'pass', why: '쓸 수 있다' }], asked: { at: p.view().asked.at, items: [{ item: '초안부터 보여 준다', result: 'present', where: 'draft.md' }, { item: '결과물을 만든다', result: 'absent', where: '설명서가 없다' }], saw: ['draft.md', 'out/a.txt'] } });
+  assert.deepEqual(who(), { asked: 'do' }, 'a look of this version that found something missing is the session\'s to mend');
+
+  // A look that found something missing stays the session's even when something else comes to block.
+  p.write('.sz/lifecycle.md', `${readFileSync(join(p.root, '.sz', 'lifecycle.md'), 'utf8')}\n## must\n- check: test -f out/guide.txt\n`);
+  assert.equal(p.view().asked.state, 'fail');
+  assert.equal(who().asked, 'do');
   p.done();
 });
 

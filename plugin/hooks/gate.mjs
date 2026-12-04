@@ -11,7 +11,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, NOT_THE_OWNER, append, findRoot, hashOf, heardFile, look, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, append, findRoot, hashOf, heardFile, look, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
 const KEPT_FOR_DAYS = 30;
 
@@ -140,7 +140,7 @@ function stop(call) {
       reason: `sz: 아직 완료가 아니다 (${view.life.name}).\n${left}\n\n할 수 있는 것은 하고, 할 수 없으면 무엇이 남았고 왜인지를 주인에게 그대로 말하고 멈춘다. 이 목록은 다시 말하지 않는다. \`sz status\` 가 전체를 보여 준다.`,
     });
   }
-  const names = view.blocking.map((line) => `${line.id}(${line.who === DO ? '남음' : line.who === 'owner' ? '주인 답 대기' : '확인 못 함'})`).join(', ');
+  const names = view.blocking.map((line) => `${line.id}(${line.who === DO ? '남음' : line.who === 'owner' ? '주인 답 대기' : line.who === LATER ? '끝에 봄' : '확인 못 함'})`).join(', ');
   reply({ systemMessage: `sz ${view.life.name}: ${view.status === 'stopped' ? '멈춤' : '완료 아님'} — ${names}` });
 }
 
