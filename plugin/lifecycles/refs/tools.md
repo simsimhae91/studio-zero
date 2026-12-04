@@ -22,6 +22,7 @@
 | Aseprite 1.3.18.6 | 도트 그림과 스프라이트 | 세션의 aseprite 연결, 또는 `/Applications/Aseprite.app/Contents/MacOS/aseprite -b …` | 연결 확인 2026-12-03: Claude Code 와 Codex 양쪽 (`~/.local/share/aseprite-mcp`) |
 | sz-keys | 키체인의 주인 키를 이름으로 명령에 넘긴다. 값은 출력에서 가려진다 | `sz-keys list`, `need <id>…`, `run <NAME>=<id>… -- <명령>…`. 넣기(`set`)는 주인만 | 돌려 봄 2026-12-03. 명령 샌드박스 밖 |
 | sz-login | 카카오·Google 로그인 중계와 백엔드 등록 | `sz-login address`, `register --api <주소> [--dir <폴더>]`, `relay start\|stop\|status` | 중계 켜고 끄기 돌려 봄 2026-12-03. 사람 로그인은 새 도구로 안 해 봄. 사실은 `refs/login.md` |
+| Supabase CLI 2.122.0 | 이 Mac 에서 도는 Supabase 스택 | `supabase …`. 띄우고 내리는 절차와 로그인 연결은 `refs/login.md` 의 'Supabase 로컬 스택' | 설치됨 2026-12-03. 명령 샌드박스 밖, OrbStack 이 켜져 있어야 한다. 지금 플러그인의 절차로 끝까지 띄워 본 적은 없다 |
 | Blender 5.2.1 LTS | 3D | 세션의 blender 연결 | 설치됨 2026-12-03. 연결은 Claude Code 와 Codex 양쪽에 설정돼 있다. 그림·영상·3D 생성 기능은 돈이 들어 주인이 요청할 때만 쓴다 |
 
 ## 2. 자료와 연결
@@ -46,3 +47,4 @@
 - 카카오·구글 로그인: 도구는 옮겨 왔고 키 넘기기와 중계는 확인했다 (2026-12-03). 사람이 끝까지 로그인하는 것은 새 도구로 안 해 봄
 - 브라우저에서 도는 시안을 프레임마다 녹화하기: 없음 (2026-12-03). 브라우저 도구로 찍은 프레임 폴더나 화면 녹화 파일을 `sz-film` 에 넣는다.
 - Codex 에서 sz 의 게이트: 확인하지 않았다 (2026-12-03). 게이트는 Claude Code 의 훅에 기대고 있다.
+- 이전 하네스의 `sz-eyes`: 없음 (2026-12-04). 이전 하네스로 만든 프로젝트의 스크립트가 이 명령을 부르면 돌지 않는다. 키 넘기기는 `sz-keys run`, 로그인 중계는 `sz-login`, Supabase 띄우기는 `refs/login.md` 의 절차로 한다. 브라우저를 띄워 누르고 화면을 남기는 명령은 없다.
