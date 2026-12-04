@@ -35,7 +35,7 @@ Stages are a recommended path, not a sequence the engine enforces. Start from wh
 - `.sz/lifecycle.md` is this project's copy. Stages and `done:` lines may be added freely. Removing, rewording, narrowing or adding a blocking line needs the owner's words (`sz answer yes musts`); until then it blocks.
 - `.sz/ledger.jsonl` is written by the engine. Do not edit it.
 - `refs:` on a stage names files of facts a model cannot know: the owner's standing choices and which means are available here. Read the ones your stage names before making what the owner will see. They hold nothing about any one work; what the owner said about another work is not a reason in this one.
-- When you try to stop before done, the hook tells you once what is left. Do what you can. A line about something you have not made yet is left to make, not something to have judged now. What you cannot do, say to the owner plainly: which lines are open and why. Then stop; that is a stop, not a completion.
+- When you try to stop before done, the hook tells you what is left: once for a list, and once more, shortly, when the work has changed under the same list. Do what you can. A line about something you have not made yet is left to make, not something to have judged now. What you cannot do, say to the owner plainly: which lines are open and why. Then stop; that is a stop, not a completion.
 
 ## Reporting
 

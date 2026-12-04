@@ -404,7 +404,8 @@ export function look(root) {
   // In the order they were typed: words taken in from an earlier session's record are older than the row they sit in.
   const typedAt = (said) => Date.parse(said.heardAt ?? said.t);
   view.words = view.open ? records.slice(started).filter((record) => record.type === 'said').sort((one, other) => typedAt(one) - typedAt(other)) : [];
-  view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told')?.sig ?? null : null;
+  // What the session was last told when it tried to stop: which list, and for which version of the work.
+  view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told') ?? null : null;
 
   view.stages = life.stages.map((stage) => {
     const files = filesOf(root, stage.artifact);
@@ -433,7 +434,8 @@ export function look(root) {
   const wordsHash = view.words.length === 0 ? 'none' : sha(view.words.map((said) => said.text).join('\n\0\n')).slice(0, 12);
   const lastAsked = view.open ? records.slice(started).findLast((record) => record.type === 'result' && record.key === ASKED.key) ?? null : null;
   const askedFiles = workFiles(root, life, lastAsked?.saw ?? []);
-  const askedHash = `${wordsHash}.${hashOf(root, askedFiles)}`;
+  const askedFilesHash = hashOf(root, askedFiles);
+  const askedHash = `${wordsHash}.${askedFilesHash}`;
   view.asked = {
     ...ASKED,
     force: 'must',
@@ -443,6 +445,7 @@ export function look(root) {
     // The version a judge names: the owner's words and the files as they are when it starts to look.
     at: askedHash,
     wordsHash,
+    filesHash: askedFilesHash,
     last: lastAsked,
     valid: lastAsked?.hash === askedHash ? lastAsked : null,
     state: lastAsked?.hash === askedHash ? lastAsked.result : lastAsked ? 'stale' : 'unseen',
@@ -487,7 +490,12 @@ export function look(root) {
         : view.blocking.some((line) => line.who === DO)
           ? 'going'
           : 'stopped';
-  view.sig = sha(view.blocking.filter((line) => line.who === DO).map((line) => `${line.key}:${line.state}`).sort().join('\n')).slice(0, 12);
+  // The list that is the session's to do, and the version of the work it is about. A telling is of a version, as a
+  // look is: the same list over changed work is no longer what the session was told. What the owner said since is
+  // not a new version of the work.
+  const mine = view.blocking.filter((line) => line.who === DO);
+  view.sig = sha(mine.map((line) => `${line.key}:${line.state}`).sort().join('\n')).slice(0, 12);
+  view.at = sha(mine.map((line) => `${line.key}@${line.key === ASKED.key ? line.filesHash : line.hash ?? ''}`).sort().join('\n')).slice(0, 12);
   return view;
 }
 
@@ -602,7 +610,7 @@ const LAST_LOOK = '마지막에 보는 줄이다. 다른 막는 줄이 모두 �
 const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다. 빠진 것이 있으면 그것부터 만든다';
 const HOW = {
   check: '`sz gate` 가 명령을 돌려서 적는다',
-  judge: '`sz:judge` 에이전트가 직접 보고 말하면 훅이 적는다',
+  judge: '이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz:judge` 를 부른다. 만드는 중이면 부르지 않는다. 판정은 훅이 적는다',
   ask: '주인이 친 말이 있어야 한다. 그 뒤 `sz answer yes|no <id>`',
 };
 

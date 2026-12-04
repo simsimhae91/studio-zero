@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -429,6 +429,77 @@ test('stop: the list is said once, a second stop is let through and written nowh
   p.sz('gate');
   assert.equal(p.stop().said.decision, 'block', 'a list that changed is said again');
   assert.equal(p.stop().said.decision, undefined);
+  p.done();
+});
+
+test('stop: a list already said is said again, shortly, when the work has changed under it; not twice in a row', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\n');
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', '반쯤');
+
+  const first = p.stop();
+  assert.equal(first.said.decision, 'block');
+  assert.match(first.said.reason, /make\.m1[^\n]*\n {4}이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz:judge` 를 부른다\. 만드는 중이면 부르지 않는다/, 'the hold itself says when a look is due');
+  assert.match(first.said.reason, /작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다/);
+  assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined, 'nothing changed: let go');
+  assert.equal(p.stop().said.decision, undefined, 'and at a later stop with nothing changed');
+
+  // The session went on and finished. Nobody has looked: the list is the same, the work is not.
+  p.write('out/a.txt', '다 만듦');
+  const again = p.stop();
+  assert.equal(again.said.decision, 'block', 'the stop after the work was finished is not passed in silence');
+  assert.match(again.said.reason, /지난번에 말한 뒤 작업물이 바뀌었고 남은 줄은 그대로다 \(t\): make\.m1\(judge\)\.\n그 줄이 보는 것을 다 만들었으면 지금 확인을 받는다[^\n]*만드는 중이거나 주인을 기다리는 것이면 그렇게 말하고 멈춘다/);
+  assert.doesNotMatch(again.said.reason, /세션이 할 수 있는 것/, 'the list is not repeated');
+  assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined, 'said for this version');
+
+  // Something else keeps writing while the session waits: it is asked once, not for as long as the writing goes on.
+  p.write('out/b.txt', '다른 손이 씀');
+  assert.equal(p.stop().said.decision, 'block');
+  p.write('out/c.txt', '다른 손이 또 씀');
+  assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined, 'not twice in a row');
+  assert.equal(p.stop().said.decision, 'block', 'and asked the next time the session stops by itself');
+  assert.equal(p.ledger().some((record) => record.type === 'result'), false, 'no telling writes a result');
+
+  // The owner's words alone are not a new version of the work.
+  p.owner('잘 되고 있나요');
+  assert.equal(p.stop().said.decision, undefined);
+  p.done();
+});
+
+test('stop: held for a new list and then finished in the same stretch, the session is asked once more; where nothing blocks but what was entrusted, the end of the work is asked too', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\n');
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', '반쯤');
+  assert.match(p.stop().said.reason, /아직 완료가 아니다/);
+  p.write('out/a.txt', '다 만듦');
+  assert.match(p.stop({ stop_hook_active: true }).said.reason, /작업물이 바뀌었고 남은 줄은 그대로다/, 'the session went on after the hold and stopped again with nobody having looked');
+  p.write('out/a.txt', '더 고침');
+  assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined);
+  p.done();
+
+  // A procedure with no blocking line: what the owner entrusted alone decides.
+  const q = project('# t\n## draft\ngoal: 초안이 있다\nartifact: draft.md\n\n## make\ngoal: 결과물이 있다\nartifact: out/**\n');
+  q.owner('초안 보여 주고 결과물까지 만들어 줘');
+  q.sz('start', 'shelf/thing.md');
+  q.write('draft.md', '초안');
+  assert.match(q.stop().said.reason, /asked [^\n]*\n {4}맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다/);
+  assert.equal(q.stop({ stop_hook_active: true }).said.decision, undefined);
+  q.write('out/a.txt', '결과물');
+  assert.match(q.stop().said.reason, /작업물이 바뀌었고 남은 줄은 그대로다 \(t\): asked\(judge\)/, 'the stop at the end of the work is the one that has to be asked');
+  q.done();
+});
+
+test('stop: a telling an older engine wrote, with no version in it, is not taken for a changed work', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\n');
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', '반쯤');
+  appendFileSync(join(p.root, '.sz', 'ledger.jsonl'), `${JSON.stringify({ t: new Date().toISOString(), type: 'told', sig: p.view().sig })}\n`);
+  assert.equal(p.stop().said.decision, undefined);
+  p.write('out/a.txt', '다 만듦');
+  assert.equal(p.stop().said.decision, undefined, 'what the work was then is not known, so nothing is claimed about it');
   p.done();
 });
 

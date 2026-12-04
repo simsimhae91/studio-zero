@@ -4,7 +4,7 @@
 //   UserPromptSubmit  keeps what the owner typed, word for word, before the session reads it
 //   SessionStart      puts the state of an open work in front of a new or compacted session
 //   SubagentStop      reads the judge's last message and writes its verdicts in the ledger
-//   Stop              tells the session once what still blocks; never writes a pass
+//   Stop              tells the session what still blocks, once for a list and a version of the work; never writes a pass
 //
 // It runs nothing of the project and takes nothing the session says as proof. Whatever goes wrong inside it,
 // the session goes on: a hook that fails must not cost the owner their afternoon.
@@ -131,14 +131,24 @@ function stop(call) {
     append(root, { type: 'done' });
     return;
   }
-  const left = renderLeft(view);
-  if (view.status === 'going' && view.told !== view.sig) {
-    // Said once for this list. A session that still stops after it is let go, and nothing is written as passed.
-    append(root, { type: 'told', sig: view.sig });
-    return reply({
-      decision: 'block',
-      reason: `sz: 아직 완료가 아니다 (${view.life.name}).\n${left}\n\n할 수 있는 것은 하고, 할 수 없으면 무엇이 남았고 왜인지를 주인에게 그대로 말하고 멈춘다. 이 목록은 다시 말하지 않는다. \`sz status\` 가 전체를 보여 준다.`,
-    });
+  if (view.status === 'going') {
+    // A list is said once. A session that still stops after it is let go, and nothing is written as passed.
+    const fresh = view.told?.sig !== view.sig;
+    // The same list over work that has changed since: the session may have finished what a line is about with nobody
+    // looking, and a hook that had already spoken would stay silent at the one stop that matters. It is asked once,
+    // shortly. Not twice in a row: while something else keeps writing, a session that waits is not held each time
+    // it says so. A telling that kept no version (an older engine's) is left as it was.
+    const moved = !fresh && view.told.at != null && view.told.at !== view.at && !(call.stop_hook_active && view.told.again);
+    if (fresh || moved) {
+      append(root, { type: 'told', sig: view.sig, at: view.at, ...(moved ? { again: true } : {}) });
+      const mine = view.blocking.filter((line) => line.who === DO).map((line) => (line.kind ? `${line.id}(${line.kind})` : line.id)).join(', ');
+      return reply({
+        decision: 'block',
+        reason: fresh
+          ? `sz: 아직 완료가 아니다 (${view.life.name}).\n${renderLeft(view)}\n\n지금 할 수 있는 것은 하고, 만드는 중이거나 주인을 기다리거나 할 수 없는 것이면 무엇이 남았고 왜인지를 주인에게 그대로 말하고 멈춘다. 작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다. \`sz status\` 가 전체를 보여 준다.`
+          : `sz: 지난번에 말한 뒤 작업물이 바뀌었고 남은 줄은 그대로다 (${view.life.name}): ${mine}.\n그 줄이 보는 것을 다 만들었으면 지금 확인을 받는다 (judge 는 id 를 주어 \`sz:judge\`, check 는 \`sz gate\`). 만드는 중이거나 주인을 기다리는 것이면 그렇게 말하고 멈춘다. \`sz status\` 가 전체를 보여 준다.`,
+      });
+    }
   }
   const names = view.blocking.map((line) => `${line.id}(${line.who === DO ? '남음' : line.who === 'owner' ? '주인 답 대기' : line.who === LATER ? '끝에 봄' : '확인 못 함'})`).join(', ');
   reply({ systemMessage: `sz ${view.life.name}: ${view.status === 'stopped' ? '멈춤' : '완료 아님'} — ${names}` });
