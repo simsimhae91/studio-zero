@@ -19,8 +19,12 @@
   redirect_uri = "http://localhost:49210/oauth/callback"
   ```
 - 이전 도구는 client_id 를 값 그대로 적었다(공개되는 값). 설치된 CLI 2.122.0 의 `supabase start --help` 는 값에 `env(NAME)` 을 쓸 수 있다고 하지만, client_id 에 써서 띄워 본 적은 없다(2026-12-03).
+- 이전 도구가 적어 둔 설정(`# >>> Studio Zero logins` 와 `# <<< Studio Zero logins` 사이, client_id 는 값, secret 은 `env(SZ_LOGIN_KAKAO_SECRET)`·`env(SZ_LOGIN_GOOGLE_SECRET)`)은 그대로 쓸 수 있다. 그 스택에는 시크릿 이름 둘만 주면 된다: `sz-keys run SZ_LOGIN_KAKAO_SECRET=login/kakao/client-secret SZ_LOGIN_GOOGLE_SECRET=login/google/client-secret -- supabase …`. (`packages/eyes/src/login.ts` 의 withLogins, 2026-12-04 에 이전 도구로 만든 프로젝트의 설정에서 확인)
 - 띄우기: `sz-keys run SZ_LOGIN_KAKAO_CLIENT_ID=login/kakao/client-id SZ_LOGIN_KAKAO_SECRET=login/kakao/client-secret SZ_LOGIN_GOOGLE_CLIENT_ID=login/google/client-id SZ_LOGIN_GOOGLE_SECRET=login/google/client-secret -- supabase start --runtime docker --exclude studio,analytics --eager --output-format json`. 설정을 바꿨으면 먼저 `supabase stop`(떠 있는 스택은 띄울 때의 설정을 읽는다). 그 스택에 하는 `supabase` 명령은 모두 같은 `sz-keys run` 으로 감싼다. 그다음 출력의 `API_URL` 로 `sz-login register --api <API_URL>`. (`packages/eyes/src/supabase.ts`)
 - `--eager` 가 없으면 스택은 1분 쉬면 서비스를 재운다. 2026-11-18 에 깨는 데 46초가 걸려 로그인이 빈 창에서 멈췄다. (`packages/eyes/src/supabase.ts`)
+- `supabase stop` 은 폴더와 git 브랜치로 스택을 찾는다. 띄운 뒤에 브랜치가 바뀌었거나 폴더가 저장소가 됐으면 아무것도 찾지 못하고도 0 으로 끝난다. 2026-11-19 에 그렇게 남은 스택이 3시간을 더 돌았다. 그 폴더의 스택은 `~/.supabase/stacks/*/state.json` 의 `identity.projectRoot` 로 찾아 `supabase stop --stack-id <id> --output-format json` 으로 내리고, 답의 `stopped` 나 `not_running` 에 그 id 가 있는지 본다. (`packages/eyes/src/supabase.ts` 의 stacksOf·saysDown. 설치된 CLI 로 다시 해 본 것은 아니다)
+- 이 문은 이 Mac 에서 도는 스택에만 쓴다. 호스팅된 프로젝트(`--linked`, `--project-ref`, `login`, `link`, `db push` 같은 것)는 주인의 것이고, 주인이 자기 로그인으로 출시 절차에서 다룬다. (`packages/eyes/src/engine.ts` 의 hostedSupabaseCall)
+- OrbStack 은 꺼져 있을 수 있다(`orb status`, 켜기는 `orb start`, 명령 샌드박스 밖). 켜면 전에 내리지 않은 스택의 컨테이너가 함께 올라온다: 2026-12-04 에 켰을 때 Supabase 컨테이너 15개가 따로 띄우지 않았는데 올라와 있었다. 띄우기 전에 `docker ps` 로 무엇이 돌고 있는지 본다.
 - 카카오: Supabase 는 닉네임·프로필 사진·이메일을 기본으로 요청하고, 동의항목에 없는 것을 요청하면 카카오가 KOE205 로 거절한다. 이메일은 비즈 앱에서만 켜진다. (`shared-login-apps.html`)
 
 ## 제품 자기 서버 (2026-12-03 에 새로 생김, 실제 제공자로는 안 해 봄)
