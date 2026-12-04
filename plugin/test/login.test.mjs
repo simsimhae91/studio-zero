@@ -134,12 +134,24 @@ async function machine(t, extraEnv = {}) {
   return { root, logins, port, env, docker, login, loginLater, relayPid };
 }
 
+/**
+ * Whether a process is still running. One that has ended but has not been collected by its parent still takes a
+ * signal: on Linux, where the first process of a container collects nothing, an ended relay stayed "alive" to
+ * `kill(pid, 0)` for good (2026-12-04, node 24 in a container started with `sleep`). /proc says which it is.
+ */
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
+  }
+  try {
+    // "<pid> (<name>) <state> …": Z has ended and waits to be collected.
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.charAt(stat.lastIndexOf(')') + 2) !== 'Z';
+  } catch {
+    // No /proc (macOS): the signal's answer stands.
+    return true;
   }
 };
 const waitFor = async (ok, ms = 5000) => {
