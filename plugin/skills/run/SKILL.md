@@ -20,7 +20,7 @@ Where the owner named no lifecycle, choose by what they asked for and say which 
 
 `improve`, `worth` and `release` start only when the owner asks for that kind of work. A request that holds two of these starts with the one that finishes first; say the other in your report as the next piece of work.
 
-If the work involves writing or changing code or scripts, whichever lifecycle you picked, read `refs/code.md` beside the lifecycles before changing files.
+If the work involves writing or changing code or scripts, whichever lifecycle you picked (a web page's markup and styles are code), read `refs/code.md` beside the lifecycles before changing files.
 
 - `sz start <name>` starts a work in the current folder; run it at the project's root, before you change anything, because what the work changes is counted from there. A lifecycle file of the owner's own is started by its path (`sz start <path>.md`).
 - A folder that already has `.sz/lifecycle.md` keeps its own copy. `sz start` with no name starts the next piece of work under it.
