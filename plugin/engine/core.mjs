@@ -167,6 +167,8 @@ function leftOut(root) {
   }
   return keptOut.get(root);
 }
+/** After a command ran in the project: what it made may be what the project keeps out. */
+export const forget = (root) => keptOut.delete(root);
 const isUnder = (paths, rel) => rel.split(sep).some((_, at, parts) => paths.has(parts.slice(0, at + 1).join('/')));
 
 /**
@@ -204,7 +206,6 @@ export function workFiles(root, life, more = []) {
   return [...all].sort();
 }
 
-/** One hash for a set of files: their paths and what is in them. */
 // Many lines look at the same files; a file is read once for as long as it stays the same file.
 const read = new Map();
 function shaOfFile(path) {
@@ -226,11 +227,19 @@ function shaOfFile(path) {
   read.set(path, { version, sha: inside });
   return inside;
 }
-export function hashOf(root, files) {
-  if (files.length === 0) return 'none';
+/** One hash for a set of files (their paths and what is in them), and each file's own. */
+export function versionOf(root, files) {
+  const each = new Map(files.map((file) => [file, shaOfFile(join(root, file))]));
+  if (files.length === 0) return { hash: 'none', each };
   const all = createHash('sha256');
-  for (const file of files) all.update(`${file}\0${shaOfFile(join(root, file))}\n`);
-  return all.digest('hex').slice(0, 12);
+  for (const [file, inside] of each) all.update(`${file}\0${inside}\n`);
+  return { hash: all.digest('hex').slice(0, 12), each };
+}
+export const hashOf = (root, files) => versionOf(root, files).hash;
+
+/** What a list of globs covers now, read afresh: for a line after its command ran. */
+export function filesOfLine(root, life, line) {
+  return line.globs ? filesOf(root, line.globs) : workFiles(root, life);
 }
 
 function newestChange(root, files) {

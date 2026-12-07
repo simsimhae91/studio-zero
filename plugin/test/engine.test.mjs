@@ -294,6 +294,44 @@ test('gate runs the blocking checks that have no pass for this version, and only
   p.done();
 });
 
+test("a check's pass is of the version its command left, and says which file the command changed", () => {
+  const p = project('# probe\n## make\ngoal: out/ 에 파일이 있다\nartifact: out/**\nmust:\n- check: node make.mjs\n');
+  p.write('make.mjs', "import { writeFileSync } from 'node:fs';\nwriteFileSync(`out/app-${Date.now()}.txt`, 'x');\n");
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/app.txt', 'x');
+  const runs = () => p.ledger().filter((record) => record.type === 'result').length;
+
+  const gate = p.sz('gate');
+  assert.match(gate.out, /통과 · make\.m1/);
+  assert.equal(p.line('make.m1').state, 'pass', 'one gate: a pass of the version on disk now');
+  assert.match(gate.out, /out\/app-\d+\.txt/, 'names the file the command changed');
+  assert.match(gate.out, /on:/, 'and says to narrow on: if that file is not what the check is about');
+  const row = p.ledger().at(-1);
+  assert.equal(row.hash, p.line('make.m1').hash);
+  assert.notEqual(row.was, row.hash, 'the version before the command is kept beside it');
+
+  p.sz('gate');
+  assert.equal(runs(), 1, 'a second gate finds a pass for this version and runs nothing');
+  p.sz('gate', 'make.m1');
+  assert.equal(runs(), 2, 'named, it runs again');
+  assert.equal(p.line('make.m1').state, 'pass', 'and the pass moves to the version it left');
+  p.done();
+});
+
+test('a check that writes nothing is recorded as before: the version it looked at, nothing more said', () => {
+  const p = project(THING);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  const gate = p.sz('gate');
+  assert.doesNotMatch(gate.out, /on:/);
+  const row = p.ledger().filter((record) => record.type === 'result').at(-1);
+  assert.equal(row.hash, p.line('must.1').hash);
+  assert.equal('was' in row, false);
+  p.done();
+});
+
 test('a command that could not run is "could not look", not false, and not a pass', () => {
   const p = project(THING.replace('test -f out/a.txt', 'no-such-command-anywhere --version'));
   p.owner('만들어 줘');

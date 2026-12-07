@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ASKED, LOOKS, MUSTS, append, baselineOf, findRoot, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn } from './core.mjs';
+import { ASKED, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, versionOf } from './core.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
 const say = (text) => process.stdout.write(`${text}\n`);
@@ -89,8 +89,12 @@ function status() {
   say(renderStatus(root ? look(root) : { status: 'none' }));
 }
 
-/** Runs one check line where the project is and writes down what its exit code said. */
-function run(root, line) {
+/**
+ * Runs one check line where the project is and writes down what its exit code said, of the version the command
+ * left: a command that writes into what its line looks at would otherwise pass only a version that is already gone.
+ */
+function run(root, life, line) {
+  const was = versionOf(root, filesOfLine(root, life, line));
   const limit = Number(process.env.SZ_CHECK_TIMEOUT_MS) || 600_000;
   const ran = spawnSync('/bin/sh', ['-c', line.text], { cwd: root, encoding: 'utf8', timeout: limit, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, SZ_ROOT: root } });
   const out = `${ran.stdout ?? ''}${ran.stderr ?? ''}`.trim().slice(-1500);
@@ -99,7 +103,11 @@ function run(root, line) {
   const cannot = Boolean(ran.error) || ran.status === null || ran.status === 126 || ran.status === 127;
   const result = cannot ? 'cannot' : ran.status === 0 ? 'pass' : 'fail';
   const note = timedOut ? `${Math.round(limit / 1000)}초 안에 끝나지 않았다` : ran.error ? String(ran.error.message) : '';
-  return append(root, { type: 'result', key: line.key, id: line.id, kind: 'check', result, hash: line.hash, by: 'gate', cmd: line.text, exit: ran.status, out: [note, out].filter(Boolean).join(' · ') });
+  forget(root);
+  const now = versionOf(root, filesOfLine(root, life, line));
+  const record = append(root, { type: 'result', key: line.key, id: line.id, kind: 'check', result, hash: now.hash, ...(now.hash !== was.hash ? { was: was.hash } : {}), by: 'gate', cmd: line.text, exit: ran.status, out: [note, out].filter(Boolean).join(' · ') });
+  const moved = [...new Set([...was.each.keys(), ...now.each.keys()])].filter((file) => was.each.get(file) !== now.each.get(file)).sort();
+  return { record, moved };
 }
 
 function gate(ids) {
@@ -118,8 +126,9 @@ function gate(ids) {
     if (notChecks.length > 0) refuse(`gate 는 check 줄만 돌린다: ${notChecks.map((line) => `${line.id}(${line.kind})`).join(', ')}`);
   } else targets = view.lines.filter((line) => line.kind === 'check' && line.blocks && line.state !== 'pass');
   for (const line of targets) {
-    const record = run(root, line);
+    const { record, moved } = run(root, view.life, line);
     say(`${record.result === 'pass' ? '통과' : record.result === 'fail' ? '통과 못 함' : '확인 못 함'} · ${line.id} · \`${line.text}\` — exit ${record.exit}${record.out ? `\n${record.out.split('\n').slice(-12).map((row) => `    ${row}`).join('\n')}` : ''}`);
+    if (moved.length > 0) say(`    명령이 이 줄이 보는 파일을 바꿨다: ${moved[0]}${moved.length > 1 ? ` 외 ${moved.length - 1}개` : ''}. 결과는 명령이 남긴 버전에 적었다. 그 파일이 이 검사가 보는 것이 아니면 on: 을 좁힌다.`);
   }
   const after = closeIfDone(root);
   if (after.closed) return;
