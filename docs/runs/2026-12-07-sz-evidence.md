@@ -48,7 +48,7 @@
 - `lifecycles/refs/codex.md`: Codex 판정은 주인이 꺼 둔 상태다(2026-12-03 "지금은 켜지않음").
 - 프로세스 사이의 해시 캐시(`.sz/files.json`): 고친 뒤 멈춤 훅이 0.19초라 만들지 않았다. 실제 큰 프로젝트에서 1초를 넘으면 다음 일로 제안한다.
 - `refs/game-facts.md` 에 레슨 더하기: 화풍 고정은 `sz-image --style-ref` 로, 실물을 보는 기준은 `judge.md` 로 갔다.
-- `refs/owner.md`, `refs/tools.md`, 막는 줄(`must:`): 주인의 승인이 없다.
+- `refs/owner.md`, 막는 줄(`must:`): 주인의 승인이 없다. `refs/tools.md` 는 주인이 승인한 뒤(아래 '주인의 결정' 3) 기존 줄에 녹여 고쳤다.
 
 ## 지시서와 다르게 한 것
 
