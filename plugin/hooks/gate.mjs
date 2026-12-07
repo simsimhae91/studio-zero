@@ -94,7 +94,7 @@ function subagentStop(call) {
   // The judge's report is its last message, or, where the harness has an agent hand its report back by a tool call
   // (it does under auto permission mode), what it handed back.
   const record = recordOf(call.agent_transcript_path);
-  const verdict = readVerdict(record.handed) ?? readVerdict(call.last_assistant_message) ?? readVerdict(record.said);
+  const { verdict, from } = reportOf(record, call.last_assistant_message);
   if (!verdict) {
     if (call.stop_hook_active) return;
     // A judge that stops while readers it started are still out has nothing to say yet, and one pushed to answer
@@ -143,7 +143,7 @@ function subagentStop(call) {
     }
     if (said(line.key, hash, result, findings)) continue;
     // A verdict of a version the line is no longer at is marked so: it may count as a look, never as the line passing.
-    append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result, hash, by: 'judge', why: String(given.why ?? ''), ...(findings ? { findings } : {}), ...(result !== given.result ? { gave: given.result } : {}), ...(hash !== line.hash ? { late: true } : {}), agent });
+    append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result, hash, by: 'judge', why: String(given.why ?? ''), ...(findings ? { findings } : {}), ...(result !== given.result ? { gave: given.result } : {}), ...(hash !== line.hash ? { late: true } : {}), agent, from });
   }
   const asked = verdict.asked;
   if (asked && Array.isArray(asked.items) && waits(view.asked)) held.push(ASKED.id);
@@ -158,7 +158,7 @@ function subagentStop(call) {
     // an old look. Otherwise the files it says it relied on become part of what the verdict covers.
     const hash = named === view.asked.at ? `${view.asked.wordsHash}.${hashOf(root, workFiles(root, view.life, saw))}` : named;
     const why = items.length === 0 ? '판정자가 맡긴 일을 하나도 적지 않았다' : items.filter((item) => item.result !== 'present').map((item) => `${item.result}: ${item.item}`).join(' / ');
-    if (!said(ASKED.key, hash, result, items)) append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, ...(named !== view.asked.at ? { late: true } : {}), agent });
+    if (!said(ASKED.key, hash, result, items)) append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, ...(named !== view.asked.at ? { late: true } : {}), agent, from });
   }
   const wrong = [];
   if (unknown.length > 0) wrong.push(`판정에 적힌 줄 가운데 judge 줄이 아니거나 결과가 pass|fail|cannot 이 아닌 것이 있다: ${unknown.join(', ')}. \`sz status\` 의 id 로 다시 적는다.`);
@@ -198,33 +198,49 @@ function launch(call) {
 }
 
 /**
- * What the agent's own record holds: when it began, the last text it said, and the report it handed back by a tool
- * call if it did. A hand-back is the report by definition, whatever text stands near it.
+ * What the agent's own record holds: when it began, the last text it said and the last report it handed back by a
+ * tool call, each with the row it is in.
  */
 function recordOf(transcript) {
-  const found = { began: null, said: '', handed: '' };
+  const found = { began: null, said: '', saidAt: -1, handed: '', handedAt: -1 };
   let rows;
   try {
     rows = readFileSync(transcript, 'utf8').trim().split('\n');
   } catch {
     return found; // no record to read
   }
-  for (const row of rows) {
+  rows.forEach((row, at) => {
     let entry;
     try {
       entry = JSON.parse(row);
     } catch {
-      continue; // a row still being written
+      return; // a row still being written
     }
     if (typeof entry?.timestamp === 'string') found.began ??= entry.timestamp;
     const content = entry?.message?.role === 'assistant' ? entry.message.content : null;
-    if (typeof content === 'string' && content.trim() !== '') found.said = content;
+    if (typeof content === 'string' && content.trim() !== '') [found.said, found.saidAt] = [content, at];
     for (const part of Array.isArray(content) ? content : []) {
-      if (part.type === 'text' && part.text.trim() !== '') found.said = part.text;
-      else if (part.type === 'tool_use' && part.name === 'SubagentHandback' && typeof part.input?.message === 'string') found.handed = part.input.message;
+      if (part.type === 'text' && part.text.trim() !== '') [found.said, found.saidAt] = [part.text, at];
+      else if (part.type === 'tool_use' && part.name === 'SubagentHandback' && typeof part.input?.message === 'string') [found.handed, found.handedAt] = [part.input.message, at];
     }
-  }
+  });
   return found;
+}
+
+/**
+ * The verdict a judge gave: of the report it handed back and the text it said, the one that came later (in one
+ * message, the hand-back). A judge held by this hook after a hand-back answers in text, and that answer is its
+ * verdict. When the later one holds no verdict, the earlier one is read; the message the harness hands this hook
+ * stands in for a text the record has not caught up with, and is read only when the text holds no verdict.
+ */
+function reportOf(record, message) {
+  const told = { handed: record.handed, text: record.said, message };
+  const order = record.handedAt >= record.saidAt ? ['handed', 'text', 'message'] : ['text', 'message', 'handed'];
+  for (const from of order) {
+    const verdict = readVerdict(told[from]);
+    if (verdict) return { verdict, from };
+  }
+  return { verdict: null, from: null };
 }
 
 function stop(call) {

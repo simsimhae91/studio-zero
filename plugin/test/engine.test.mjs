@@ -1316,3 +1316,37 @@ test('what a judge handed back is its report, whatever text stands near it', () 
   assert.equal(p.ledger().at(-1).findings[0].what, '아직 없다');
   p.done();
 });
+
+test('of a report handed back and a text said, the one that came later is read', () => {
+  const block = (verdict) => `\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\``;
+  const handed = (text) => ({ type: 'tool_use', name: 'SubagentHandback', input: { message: text } });
+  const text = (body) => ({ type: 'text', text: body });
+  const bare = (p) => m1(p, 'fail', { findings: [{ weight: 'noted', where: 'out/a.txt', what: '사소한 것' }] });
+  const cases = [
+    // Handed back a fail with nothing that blocks, held by the hook, then said the pass it came to.
+    ['handback, held, then text', (p) => [[handed(block(bare(p)))], [text(`다시 봤다\n${block(m1(p, 'pass'))}`)]], '', 'pass', 'text'],
+    // Handed back, then a closing word with no verdict: the hand-back is the report.
+    ['handback, then a closing word', (p) => [[handed(block(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '없다' }] })))], [text('보고를 넘겼다.')]], '보고를 넘겼다.', 'fail', 'handed'],
+    // A draft said, then the report handed back.
+    ['draft, then handback', (p) => [[text(block(m1(p, 'pass')))], [handed(block(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '없다' }] })))]], '', 'fail', 'handed'],
+    // Both in one message: the hand-back.
+    ['both in one row', (p) => [[text(block(m1(p, 'pass'))), handed(block(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '없다' }] })))]], '', 'fail', 'handed'],
+    // The record has not caught up: its last text holds no verdict, the message the harness handed the hook does.
+    ['record behind the message', () => [[text('읽는 중이다')]], null, 'pass', 'message'],
+  ];
+  for (const [name, parts, message, result, from] of cases) {
+    const p = project(ONE);
+    p.owner('만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('out/a.txt', 'v1');
+    const record = judgeRecord(p, 'j', new Date().toISOString(), parts(p));
+    const last = message ?? `다 봤다\n${block(m1(p, 'pass'))}`;
+    p.hook('SubagentStop', { agent_id: 'a1', agent_type: 'sz:judge', last_assistant_message: last, agent_transcript_path: record });
+    p.hook('SubagentStop', { agent_id: 'a1', agent_type: 'sz:judge', stop_hook_active: true, last_assistant_message: last, agent_transcript_path: record });
+    const rows = p.ledger().filter((row) => row.type === 'result');
+    assert.equal(rows.at(-1)?.result, result, name);
+    assert.equal(rows.at(-1)?.from, from, name);
+    assert.equal(rows.length, 1, `${name}: one verdict, one row`);
+    p.done();
+  }
+});
