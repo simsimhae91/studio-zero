@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, HEARD_KEPT, append, findRoot, hashOf, heardFile, heardOf, heldWords, look, openWork, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, HEARD_KEPT, append, findRoot, hashOf, heardFile, heardOf, heldWords, look, openWork, placeIn, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
 const KEPT_FOR_DAYS = 30;
 
@@ -103,6 +103,8 @@ function subagentStop(call) {
     return reply({ decision: 'block', reason: `sz: 판정을 읽지 못했다. 맡긴 읽기가 아직 돌고 있으면 그것이 다 돌아온 뒤에 판정한다. 다 봤으면 마지막 메시지를 아래 모양의 json 블록으로 끝낸다. 보지 않은 줄은 넣지 않는다.\n${VERDICT_SHAPE}` });
   }
   const agent = call.agent_id ?? null;
+  // Written beside every verdict of this look, and nothing in it changes one.
+  const opened = { read: [...new Set([...record.read].map((path) => placeIn(root, path)))], delegated: record.delegated };
   // A judge woken again after its verdict says the same of the same version. Once is enough, unless it now says
   // otherwise or lists something it had not listed. A shorter telling of the same does not take the fuller one's place.
   const said = (key, hash, result, found) => {
@@ -144,7 +146,7 @@ function subagentStop(call) {
     }
     if (said(line.key, hash, result, findings)) continue;
     // A verdict of a version the line is no longer at is marked so: it may count as a look, never as the line passing.
-    append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result, hash, by: 'judge', why: String(given.why ?? ''), ...(findings ? { findings } : {}), ...(result !== given.result ? { gave: given.result } : {}), ...(hash !== line.hash ? { late: true } : {}), agent, from });
+    append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result, hash, by: 'judge', why: String(given.why ?? ''), ...(findings ? { findings } : {}), ...(result !== given.result ? { gave: given.result } : {}), ...(hash !== line.hash ? { late: true } : {}), agent, from, ...opened });
   }
   const asked = verdict.asked;
   if (asked && Array.isArray(asked.items) && waits(view.asked)) held.push(ASKED.id);
@@ -159,7 +161,7 @@ function subagentStop(call) {
     // an old look. Otherwise the files it says it relied on become part of what the verdict covers.
     const hash = named === view.asked.at ? `${view.asked.wordsHash}.${hashOf(root, workFiles(root, view.life, saw))}` : named;
     const why = items.length === 0 ? '판정자가 맡긴 일을 하나도 적지 않았다' : items.filter((item) => item.result !== 'present').map((item) => `${item.result}: ${item.item}`).join(' / ');
-    if (!said(ASKED.key, hash, result, items)) append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, ...(named !== view.asked.at ? { late: true } : {}), agent, from });
+    if (!said(ASKED.key, hash, result, items)) append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, ...(named !== view.asked.at ? { late: true } : {}), agent, from, ...opened });
   }
   const wrong = [];
   if (unknown.length > 0) wrong.push(`판정에 적힌 줄 가운데 judge 줄이 아니거나 결과가 pass|fail|cannot 이 아닌 것이 있다: ${unknown.join(', ')}. \`sz status\` 의 id 로 다시 적는다.`);
@@ -203,7 +205,10 @@ function launch(call) {
  * tool call, each with the row it is in.
  */
 function recordOf(transcript) {
-  const found = { began: null, said: '', saidAt: -1, handed: '', handedAt: -1 };
+  // What it opened, as its own record shows it: the files it read with the Read tool, in the order first opened, and
+  // how many readers it sent. Only the Read tool: what it read by cat, sed, Grep or Glob is not here, and what a
+  // reader it sent opened is in that reader's own record, so only the count of them is.
+  const found = { began: null, said: '', saidAt: -1, handed: '', handedAt: -1, read: new Set(), delegated: 0 };
   let rows;
   try {
     rows = readFileSync(transcript, 'utf8').trim().split('\n');
@@ -223,6 +228,8 @@ function recordOf(transcript) {
     for (const part of Array.isArray(content) ? content : []) {
       if (part.type === 'text' && part.text.trim() !== '') [found.said, found.saidAt] = [part.text, at];
       else if (part.type === 'tool_use' && part.name === 'SubagentHandback' && typeof part.input?.message === 'string') [found.handed, found.handedAt] = [part.input.message, at];
+      else if (part.type === 'tool_use' && part.name === 'Read' && typeof part.input?.file_path === 'string') found.read.add(part.input.file_path);
+      else if (part.type === 'tool_use' && (part.name === 'Agent' || part.name === 'Task')) found.delegated += 1;
     }
   });
   return found;

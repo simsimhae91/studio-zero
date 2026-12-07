@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const KINDS = ['check', 'judge', 'ask'];
 export const ASKED = { id: 'asked', key: 'asked', kind: 'judge', text: '주인이 이번 일에 맡긴 것이 작업물에 다 있다' };
@@ -357,7 +357,9 @@ const real = (path) => {
   try {
     return realpathSync(path);
   } catch {
-    return resolve(path); // a folder that is gone since
+    // A file or folder that is gone since: its nearest parent that is still there, with the rest as written.
+    const parent = dirname(resolve(path));
+    return parent === resolve(path) ? resolve(path) : join(real(parent), basename(resolve(path)));
   }
 };
 /** Whether `where` is the folder `root` or inside it, the same folder however it is spelled. */
@@ -365,6 +367,12 @@ function inFolder(root, where) {
   if (typeof where !== 'string' || where === '') return false;
   const rel = relative(real(root), real(where));
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** A path as the ledger keeps it: relative to the project when it is in it (through a link too), else whole. */
+export function placeIn(root, path) {
+  const whole = real(resolve(root, path));
+  return inFolder(root, whole) ? relative(real(root), whole) : whole;
 }
 
 /**

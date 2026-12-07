@@ -1468,3 +1468,65 @@ test('of a report handed back and a text said, the one that came later is read',
     p.done();
   }
 });
+
+// What a judge opened, as its own record shows it: the files it read with the Read tool, and how many readers it sent.
+// A record, not a rule: nothing it holds changes a verdict.
+test('the files a judge opened are written with its verdict, as its own record shows them', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  p.write('out/b.txt', 'v1');
+  const twin = `${p.root}-2`;
+  mkdirSync(twin, { recursive: true });
+  writeFileSync(join(twin, 'x.txt'), 'beside');
+  const link = `${p.root}-link`;
+  symlinkSync(p.root, link);
+  const read = (path) => ({ type: 'tool_use', name: 'Read', input: { file_path: path } });
+  const verdict = { ...m1(p, 'pass', { findings: [] }), asked: { at: p.view().asked.at, items: [{ item: '만들어 줘', result: 'present', where: 'out/a.txt' }], saw: [] } };
+  const record = judgeRecord(p, 'j', new Date().toISOString(), [
+    [read(join(p.root, 'out', 'a.txt')), read(join(p.root, 'out', 'b.txt'))],
+    [read(join(link, 'out', 'a.txt')), { type: 'tool_use', name: 'Agent', input: { prompt: '읽어 줘' } }],
+    [read(join(twin, 'x.txt'))],
+    [{ type: 'text', text: `\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\`` }],
+  ]);
+  p.judge(verdict, { agent_transcript_path: record });
+  const rows = p.ledger().filter((row) => row.type === 'result');
+  assert.deepEqual(rows.map((row) => row.id), ['make.m1', 'asked']);
+  for (const row of rows) {
+    assert.deepEqual(row.read, ['out/a.txt', 'out/b.txt', join(realpathSync(twin), 'x.txt')], `${row.id}: in the order opened, once each, in the project as its own path`);
+    assert.equal(row.delegated, 1);
+  }
+  rmSync(twin, { recursive: true, force: true });
+  rmSync(link, { force: true });
+  p.done();
+});
+
+test('a judge that opened nothing with Read, or only sent readers, has that written too', () => {
+  for (const [parts, delegated] of [
+    [[], 0],
+    [[[{ type: 'tool_use', name: 'Agent', input: {} }, { type: 'tool_use', name: 'Task', input: {} }], [{ type: 'tool_use', name: 'Agent', input: {} }]], 3],
+  ]) {
+    const p = project(ONE);
+    p.owner('만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('out/a.txt', 'v1');
+    p.judge(m1(p, 'pass', { findings: [] }), { agent_transcript_path: judgeRecord(p, 'j', new Date().toISOString(), parts) });
+    const row = p.ledger().find((one) => one.type === 'result');
+    assert.deepEqual(row.read, [], 'the field is there when empty');
+    assert.equal(row.delegated, delegated);
+    p.done();
+  }
+});
+
+test('a path the judge read that is gone since does not stop the hook', () => {
+  const p = project(ONE);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  const record = judgeRecord(p, 'j', new Date().toISOString(), [[{ type: 'tool_use', name: 'Read', input: { file_path: join(p.root, 'out', 'gone.txt') } }, { type: 'tool_use', name: 'Read', input: { file_path: 'out/a.txt' } }]]);
+  const ran = p.judge(m1(p, 'pass', { findings: [] }), { agent_transcript_path: record });
+  assert.equal(ran.code, 0, ran.err);
+  assert.deepEqual(p.ledger().find((one) => one.type === 'result').read, ['out/gone.txt', 'out/a.txt']);
+  p.done();
+});
