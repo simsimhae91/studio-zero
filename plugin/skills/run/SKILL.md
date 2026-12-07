@@ -7,9 +7,22 @@ description: Use only when the owner asks for sz by name (/sz:run, "sz로 …", 
 
 A lifecycle says what is made and what has to be true of it before the work is done. How you make it is yours: the order, the tools, subagents, and how much of the path a request of this size needs. The engine is the command `sz` (on PATH) and one hook. It keeps the one thing a working session cannot keep for itself: whether each thing that blocks completion has been seen true, of the version on disk now, by someone other than the one who made it.
 
-## Starting
+## Which way in
 
-- `sz list` shows the lifecycles and whether each has ever been run to the end. `sz start <name>` starts a work in the current folder; run it at the project's root, before you change anything, because what the work changes is counted from there. A lifecycle file of the owner's own is started by its path (`sz start <path>.md`). Where the owner named no lifecycle, choose the one whose first line fits and say which you chose.
+Where the owner named no lifecycle, choose by what they asked for and say which you chose. `sz list` shows each one's first line and whether it has been run to the end.
+
+| What the owner asked for | Lifecycle |
+|---|---|
+| Fix what exists, reshape its structure, or measure how well it does now | `improve` |
+| Judge whether something is worth making | `worth` |
+| Put a version that exists where people reach it | `release` |
+| Make something new to sell | the one of `product`, `game`, `novel`, `world`, `concept-art`, `promo-video`, `marketing`, `document` whose first line fits |
+
+`improve`, `worth` and `release` start only when the owner asks for that kind of work. A request that holds two of these starts with the one that finishes first; say the other in your report as the next piece of work.
+
+If the work involves writing or changing code or scripts, whichever lifecycle you picked, read `refs/code.md` beside the lifecycles before changing files.
+
+- `sz start <name>` starts a work in the current folder; run it at the project's root, before you change anything, because what the work changes is counted from there. A lifecycle file of the owner's own is started by its path (`sz start <path>.md`).
 - A folder that already has `.sz/lifecycle.md` keeps its own copy. `sz start` with no name starts the next piece of work under it.
 - A work that was under way before sz was started here has the owner's words in Claude Code's session records, not in the ledger. `sz heard <session .jsonl>…` takes in what they typed in this folder, including what they typed while the session was busy; after that those words are theirs for this work like any other. It leaves out a session a program started, because that program gave the session its requests. Use it once, when an existing work is brought under a lifecycle, and only with the records of sessions that were about this work.
 - `sz status` shows everything at any time: what blocks, what was looked at and by whom, the recommended path, and the owner's words for this work exactly as they typed them. A very long message is cut short there and says where its whole text is.
