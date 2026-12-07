@@ -13,7 +13,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -340,17 +340,26 @@ async function makeImage(ask, env) {
   const work = mkdtempSync(join(tmpdir(), 'sz-image-'));
   const cleanup = () => rmSync(work, { recursive: true, force: true });
   const made = join(work, MADE);
-  if (ask.styleRef) copyFileSync(ask.styleRef, join(work, styleName(ask.styleRef)));
   const started = Date.now();
   const limit = timeLimit(env);
   let ran;
   let size;
   let there;
+  let copied = false;
   try {
+    if (ask.styleRef) {
+      try {
+        copyFileSync(ask.styleRef, join(work, styleName(ask.styleRef)));
+      } catch (err) {
+        throw new ImageError(`--style-ref ${ask.styleRef}을 codex의 폴더로 옮기지 못했습니다(${err.code ?? err.message}). 그림은 만들지 않았습니다.`);
+      }
+    }
     ran = await runCodex(bin, [...CODEX_FORCED, 'exec', '--json', '--skip-git-repo-check', '--enable', 'image_generation', '-s', 'workspace-write', '-C', work, '-'], { cwd: work, input: brief(ask, home), env: runEnv, timeoutMs: limit, cleanup });
     there = existsSync(made);
     size = pngSize(made);
-    if (size && size[0] === width && size[1] === height) {
+    // The reference handed back as it is would pass every other check: same size, a PNG, on disk.
+    copied = Boolean(size && ask.styleRef && readFileSync(made).equals(readFileSync(ask.styleRef)));
+    if (size && size[0] === width && size[1] === height && !copied) {
       const replaced = existsSync(target);
       // Copied beside its place, then renamed into it: the path never holds a half-written file.
       const part = join(outDir, `.sz-image.${process.pid}-${randomBytes(4).toString('hex')}.part`);
@@ -373,6 +382,7 @@ async function makeImage(ask, env) {
   if (ran.timedOut) throw new ImageError(`codex가 ${Math.round(limit / 1000)}초 안에 끝나지 않아 중단했습니다. 그림은 만들지 않았습니다${earlier()}.${said}`);
   if (ran.code !== 0) throw new ImageError(`codex가 그림 없이 끝났습니다(${ran.code === null ? (ran.signal ?? '종료 코드 없음') : `종료 코드 ${ran.code}`}, ${seconds}초). 그림은 만들지 않았습니다${earlier()}.${said}${loginHint}`);
   if (!there) throw new ImageError(`codex가 ${MADE}를 남기지 않았습니다(${seconds}초). 그림은 만들지 않았습니다${earlier()}. codex가 만들었다고 말한 것은 결과로 치지 않고, 디스크에 있는 파일만 결과로 칩니다.${said}`);
+  if (copied) throw new ImageError(`codex가 남긴 ${MADE}가 --style-ref 그림과 같은 파일입니다(${seconds}초). 새 그림이 아니라서 결과로 치지 않습니다. 그림은 만들지 않았습니다${earlier()}.${said}`);
   if (!size) throw new ImageError(`codex가 남긴 ${MADE}가 PNG가 아닙니다(${seconds}초). 그림은 만들지 않았습니다${earlier()}.${said}`);
   throw new ImageError(`codex가 가져온 그림은 ${size[0]}x${size[1]}로, 요청한 ${width}x${height}가 아닙니다(${seconds}초). 그림은 만들지 않았습니다${earlier()}.${said}`);
 }

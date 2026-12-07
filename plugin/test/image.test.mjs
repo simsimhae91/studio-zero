@@ -25,7 +25,7 @@ function fakeCodex(root, mode) {
   writeFileSync(
     join(bin, 'codex'),
     `#!${process.execPath}
-import { appendFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 const MODE = ${JSON.stringify(mode)};
@@ -51,6 +51,7 @@ const [, w, h] = /exactly (\\d+)x(\\d+)/.exec(input).map(Number);
 const folder = args[args.indexOf('-C') + 1];
 if (MODE === 'ok') writeFileSync(join(folder, name), png(w, h));
 if (MODE === 'wrong') writeFileSync(join(folder, name), png(512, 512));
+if (MODE === 'copy-ref') copyFileSync(join(folder, 'style-ref.png'), join(folder, name));
 // In every mode the model says it is done: its words are not what counts.
 say({ type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text: join(folder, name) } });
 say({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 5 } });
@@ -236,6 +237,22 @@ test('a style reference is put in codex\'s folder and looked at first, for its s
     assert.deepEqual(without.files, []);
     assert.match(without.input, /^Generate ONE original image, 1024x1024 pixels: /);
     assert.doesNotMatch(without.input, /style-ref|view_image|ART STYLE/);
+  } finally {
+    p.done();
+  }
+});
+
+test('the style reference handed back as it is, is not a new picture', async () => {
+  const p = place();
+  try {
+    // An earlier picture of the same size, the usual way to hold a style across pictures.
+    const first = await sz(p, fakeCodex(p.root, 'ok').bin, ['make', '--prompt', PROMPT, '--out', 'assets/first.png']);
+    assert.equal(first.code, 0, first.text);
+    const run = await sz(p, fakeCodex(p.root, 'copy-ref').bin, ['make', '--prompt', PROMPT, '--out', 'assets/second.png', '--style-ref', join(p.project, 'assets', 'first.png')]);
+    assert.notEqual(run.code, 0);
+    assert.match(run.text, /--style-ref 그림과 같은 파일입니다/);
+    assert.ok(!existsSync(join(p.project, 'assets', 'second.png')));
+    assert.deepEqual(readdirSync(p.tmp), []);
   } finally {
     p.done();
   }
