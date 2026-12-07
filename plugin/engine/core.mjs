@@ -368,7 +368,9 @@ function inFolder(root, where) {
  */
 export function heardIn(root, session) {
   const here = (file) => heardOf(file).filter((heard) => inFolder(root, heard.cwd));
-  if (safe(session)) return here(heardFile(session));
+  // This session's own words count from this folder, below it, or above it (a session opened in the folder that
+  // holds the project); never from a folder beside it.
+  if (safe(session)) return heardOf(heardFile(session)).filter((heard) => inFolder(root, heard.cwd) || (typeof heard.cwd === 'string' && heard.cwd !== '' && inFolder(heard.cwd, root)));
   let best = [];
   try {
     for (const entry of globSync('*.json', { cwd: heardDir() })) {

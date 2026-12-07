@@ -231,12 +231,14 @@ function recordOf(transcript) {
 /**
  * The verdict a judge gave: of the report it handed back and the text it said, the one that came later (in one
  * message, the hand-back). A judge held by this hook after a hand-back answers in text, and that answer is its
- * verdict. When the later one holds no verdict, the earlier one is read; the message the harness hands this hook
- * stands in for a text the record has not caught up with, and is read only when the text holds no verdict.
+ * verdict. When the later one holds no verdict, the earlier one is read. The message the harness hands this hook is
+ * the agent's last; when the record does not hold it yet, it is the latest of all and is read first.
  */
 function reportOf(record, message) {
   const told = { handed: record.handed, text: record.said, message };
-  const order = record.handedAt >= record.saidAt ? ['handed', 'text', 'message'] : ['text', 'message', 'handed'];
+  // The message is the agent's last; when the record does not hold it yet, it came after everything the record holds.
+  const behind = typeof message === 'string' && message.trim() !== '' && ![record.said, record.handed].some((one) => one.trim() === message.trim());
+  const order = behind ? ['message', 'handed', 'text'] : record.handedAt >= record.saidAt ? ['handed', 'text', 'message'] : ['text', 'message', 'handed'];
   for (const from of order) {
     const verdict = readVerdict(told[from]);
     if (verdict) return { verdict, from };

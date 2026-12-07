@@ -237,9 +237,11 @@ test('a request typed in more than one message before the work starts is taken w
 test('what the owner typed in another folder, or in a folder whose name only begins the same, is not this work', () => {
   const p = project(ONE);
   const twin = `${p.root}-2`;
+  const other = `${p.root}-other`;
   mkdirSync(twin, { recursive: true });
+  mkdirSync(join(other, 'deep'), { recursive: true });
   p.owner('이 폴더의 일');
-  p.hook('UserPromptSubmit', { prompt: '다른 폴더의 일', cwd: tmpdir() });
+  p.hook('UserPromptSubmit', { prompt: '다른 폴더의 일', cwd: join(other, 'deep') });
   p.hook('UserPromptSubmit', { prompt: '이름이 비슷한 폴더의 일', cwd: twin });
   // The same folder spelled through a link (as /var and /private/var are on macOS) is this folder.
   const link = `${p.root}-link`;
@@ -248,9 +250,19 @@ test('what the owner typed in another folder, or in a folder whose name only beg
   p.sz('start', 'shelf/thing.md');
   assert.deepEqual(saidIn(p), ['이 폴더의 일', '링크로 들어온 이 폴더']);
   rmSync(twin, { recursive: true, force: true });
+  rmSync(other, { recursive: true, force: true });
   rmSync(link, { force: true });
   p.done();
 });
+test('a session opened in the folder that holds the project keeps what the owner typed there', () => {
+  // The session's folder is above the project; the work is started in the project below it.
+  const p = project(ONE);
+  p.hook('UserPromptSubmit', { prompt: '위 폴더에서 연 세션의 요청', cwd: dirname(p.root) });
+  p.owner('이 폴더의 일');
+  p.sz('start', 'shelf/thing.md');
+  assert.deepEqual(saidIn(p), ['위 폴더에서 연 세션의 요청', '이 폴더의 일']);
+});
+
 
 test('a kept message an older engine wrote (one object, not a list) is still read, and a gone folder does not stop the reading', () => {
   const p = project(ONE);
@@ -1437,6 +1449,8 @@ test('of a report handed back and a text said, the one that came later is read',
     ['both in one row', (p) => [[text(block(m1(p, 'pass'))), handed(block(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt', what: '없다' }] })))]], '', 'fail', 'handed'],
     // The record has not caught up: its last text holds no verdict, the message the harness handed the hook does.
     ['record behind the message', () => [[text('읽는 중이다')]], null, 'pass', 'message'],
+    // The record still ends with the verdict the hook held; the message is the answer given after it.
+    ['record ends with an older verdict', (p) => [[text(block(bare(p)))]], null, 'pass', 'message'],
   ];
   for (const [name, parts, message, result, from] of cases) {
     const p = project(ONE);
