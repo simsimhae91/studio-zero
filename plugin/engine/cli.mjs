@@ -131,7 +131,7 @@ function gate(ids) {
   for (const line of targets) {
     const { record, moved } = run(root, view.life, line);
     say(`${record.result === 'pass' ? '통과' : record.result === 'fail' ? '통과 못 함' : '확인 못 함'} · ${line.id} · \`${line.text}\` — exit ${record.exit}${record.out ? `\n${record.out.split('\n').slice(-12).map((row) => `    ${row}`).join('\n')}` : ''}`);
-    if (moved.length > 0) say(`    명령이 이 줄이 보는 파일을 바꿨다: ${moved[0]}${moved.length > 1 ? ` 외 ${moved.length - 1}개` : ''}. 결과는 명령이 남긴 버전에 적었다. 그 파일이 이 검사가 보는 것이 아니면 on: 을 좁힌다.`);
+    if (moved.length > 0) say(`    검사가 도는 동안 이 줄이 보는 파일이 바뀌었다: ${moved[0]}${moved.length > 1 ? ` 외 ${moved.length - 1}개` : ''}. 결과는 끝난 뒤의 버전에 적었다. 검사 명령이 쓴 파일이 아니면 검사는 그 내용을 보지 못했으니 아무것도 바꾸지 않는 동안 \`sz gate ${line.id}\` 로 다시 돌린다. 검사가 쓰는 파일이 이 검사가 볼 것이 아니면 on: 을 좁힌다.`);
   }
   const after = closeIfDone(root);
   if (after.closed) return;
