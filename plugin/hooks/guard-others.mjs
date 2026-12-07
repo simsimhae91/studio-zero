@@ -12,11 +12,25 @@ const command = await readCommand();
 if (command === null) process.exit(0);
 
 const text = runs(command);
+
+// Where a command word stands: the start of the line or of a command after a separator, a substitution, or a loop's body.
+const AT = '(^|[;&|(`\\n]|\\$\\(|\\b(do|then|else|eval)\\s|\\s-\\w*c\\s)\\s*(sudo\\s+)?';
+/**
+ * Process ids picked out by a name or a pattern (pgrep, pidof, or a listing of every process by ps or jps) in a
+ * command that also kills: piped to it, put inside it, or kept in a variable or a file it reads. A pkill by another
+ * way. A pgrep of this shell's own children (`-P`) and a ps of one process id pick nothing by name.
+ */
+function byName(line) {
+  if (!new RegExp(`${AT}kill\\b|\\bxargs\\b[^;&|\\n]*\\bkill\\b`).test(line)) return false;
+  for (const [, , , , tool, args] of line.matchAll(new RegExp(`${AT}(pgrep|pidof|ps|jps)\\b([^;&|\\n)\`]*)`, 'g'))) {
+    if (tool === 'pidof') return true;
+    if (tool === 'pgrep' && !/(^|\s)-P\s/.test(args)) return true;
+    if ((tool === 'ps' || tool === 'jps') && !/(^|\s)(-\w*[pq]\b|--pid\b|\d+(\s|$)|\$\{?\w+\}?(\s|$))/.test(args)) return true;
+  }
+  return false;
+}
 const which = [
   [new RegExp(`${START}(sudo\\s+)?(pkill|killall)\\b`), 'every process a name or a pattern fits'],
-  // Ids picked out by a name or a pattern, handed to a kill in the same command: a pkill by another way.
-  [new RegExp(`${START}(sudo\\s+)?(pgrep|pidof|ps|jps)\\b[^;&\\n]*\\|[^;&\\n]*\\bxargs\\b[^;&|\\n]*\\bkill\\b`), 'every process a name or a pattern fits'],
-  [/\bkill\b[^;&\n]*(\$\(|`)\s*(sudo\s+)?(pgrep|pidof|ps|jps)\b/, 'every process a name or a pattern fits'],
   [/\bkill\b[^;&\n]*(\$\(|`)\s*(sudo\s+)?fuser\b/, 'whatever is listening on a port'],
   [/\blsof\b[^;\n]*\|[^;\n]*\bkill\b/, 'whatever is listening on a port'],
   [/\bkill\b[^;\n]*(\$\(|`)\s*lsof\b/, 'whatever is listening on a port'],
@@ -27,6 +41,7 @@ const which = [
   [/\bdocker\s+(system|container|volume|network|image|builder)\s+prune\b/, 'everything Docker holds on this machine that is not in use right now'],
   [/\bsimctl\s+(shutdown|erase|delete)\s+all\b/, 'every simulator on this machine'],
 ].find(([pattern]) => pattern.test(text))?.[1]
+  ?? (byName(text) ? 'every process a name or a pattern fits' : null)
   // The ids `lsof -t` prints, handed to a kill later in the same command.
   ?? (/\blsof\b[^;&|\n]*\s-[a-hj-su-zA-Z]*t/.test(text) && /\bkill\b/.test(text) ? 'whatever is listening on a port' : null);
 if (!which) process.exit(0);

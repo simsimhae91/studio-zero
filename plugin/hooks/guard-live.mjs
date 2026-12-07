@@ -33,7 +33,9 @@ const TOOLS = {
   supabase: { host: [], name: ['--db-url'], other: [], away: ['--linked'] },
 };
 TOOLS.mariadb = TOOLS.mysql;
-const ENV = /^(PGHOST|PGHOSTADDR|MYSQL_HOST)=/;
+// What the environment given to the tool names: a machine, a database (which may be written as an address), or a
+// service file entry whose place the command does not say.
+const ENV = { PGHOST: 'host', PGHOSTADDR: 'host', MYSQL_HOST: 'host', PGDATABASE: 'name', PGSERVICE: 'service' };
 
 /** The simple commands of a command line, each a list of words; a word that takes something from a variable says so. */
 function commandsOf(line, depth = 0) {
@@ -71,17 +73,30 @@ function commandsOf(line, depth = 0) {
   end();
   const words = all.filter((one) => one.length > 0);
   // A script handed to a shell is read as commands too.
-  const inner = depth < 2 ? words.flatMap((one) => one.flatMap((w, at) => ((at >= 2 && /^-\w*c$/.test(one[at - 1].text) && /(^|\/)(ba|z|da|k)?sh$/.test(one[at - 2].text)) || one[at - 1]?.text === 'eval' ? commandsOf(w.text, depth + 1) : []))) : [];
+  const handed = (one, at) => {
+    if (one[at - 1]?.text === 'eval') return true;
+    if (at < 2 || !/^-\w*c\w*$/.test(one[at - 1].text)) return false;
+    let shell = at - 2;
+    while (shell > 0 && one[shell].text.startsWith('-')) shell -= 1;
+    return /(^|\/)(ba|z|da|k)?sh$/.test(one[shell].text);
+  };
+  const inner = depth < 2 ? words.flatMap((one) => one.flatMap((w, at) => (handed(one, at) ? commandsOf(w.text, depth + 1) : []))) : [];
   return [...words, ...inner];
 }
 
 const local = ({ word, kind }) => {
-  if (word.variable) return false;
+  if (word.variable || kind === 'service') return false;
   const value = word.text.trim();
-  const uri = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#,]*)/i.exec(value);
-  const conninfo = /\bhost(?:addr)?=(\S*)/.exec(value);
-  const host = uri ? uri[1] : conninfo ? conninfo[1] : kind === 'host' ? value : /[:/]/.test(value) ? value.split(/[:/]/)[0] : '';
-  return host === '' || host.startsWith('/') || host.startsWith('%2F') || new RegExp(`^${HERE}$`, 'i').test(host);
+  if (/(^|[\s?&])service=/.test(value)) return false;
+  // An address names its machines before the path and may name more in `host=` after it; a list is local only when
+  // every machine on it is.
+  const uri = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([^/?#]*)/i.exec(value);
+  const given = [...value.matchAll(/(?:^|[\s?&])host(?:addr)?=([^\s&]*)/g)].map((found) => decodeURIComponent(found[1]));
+  const hosts = uri ? [uri[1], ...given] : given.length > 0 ? given : [kind === 'host' ? value : /[:/]/.test(value) ? value.split(/[:/]/)[0] : ''];
+  return hosts.flatMap((host) => host.split(',')).every((host) => {
+    const machine = host.replace(/^(\[[^\]]*\]).*$/, '$1').replace(/^([^[\]:]*):\d*$/, '$1');
+    return machine === '' || machine.startsWith('/') || new RegExp(`^${HERE}$`, 'i').test(machine);
+  });
 };
 
 /** Whether any database tool in the command is pointed somewhere that is not this machine, or nobody can tell where. */
@@ -89,7 +104,10 @@ function pointedAway(line) {
   for (const words of commandsOf(line)) {
     const env = [];
     let at = 0;
-    for (; at < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at].text); at += 1) if (ENV.test(words[at].text)) env.push({ kind: 'host', word: { ...words[at], text: words[at].text.replace(/^[^=]*=/, '') } });
+    for (; at < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at].text) || ['env', 'sudo'].includes(words[at].text)); at += 1) {
+      const [key, value] = words[at].text.split(/=(.*)/s);
+      if (Object.hasOwn(ENV, key)) env.push({ kind: ENV[key], word: { ...words[at], text: value } });
+    }
     const start = words.findIndex((w, index) => index >= at && Object.hasOwn(TOOLS, w.text.split('/').pop()));
     if (start === -1) continue;
     const name = words[start].text.split('/').pop();
@@ -103,7 +121,9 @@ function pointedAway(line) {
       const [option, attached] = w.startsWith('--') ? w.split(/=(.*)/s) : [w.slice(0, 2), w.length > 2 && /^-[a-zA-Z]/.test(w) ? w.slice(2) : undefined];
       const kind = tool.host.includes(option) ? 'host' : tool.name.includes(option) ? 'name' : null;
       if (kind) targets.push({ kind, word: attached !== undefined ? { ...words[i], text: attached } : words[++i] ?? { text: '' } });
-      else if (tool.other.includes(option)) i += attached === undefined ? 1 : 0;
+      // An option's value is the next word unless it was attached, or the next word is itself an option (a password
+      // option given no value, to be asked for).
+      else if (tool.other.includes(option)) i += attached === undefined && !/^--?[A-Za-z]/.test(words[i + 1]?.text ?? '') ? 1 : 0;
       else if (!w.startsWith('-') && first) {
         targets.push({ kind: 'name', word: words[i] });
         first = false;
