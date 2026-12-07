@@ -23,6 +23,11 @@ const FORMAT = { id: 'format', key: 'format', kind: 'check', text: '.sz/lifecycl
 
 // How many versions of the work a judge line is looked at before more looks are the owner's to ask for.
 export const LOOKS = 5;
+// A check that failed this many times in a row of the same version, in this work: the session is running in place. It
+// is said, not held: what to change is the session's to choose, or the owner's to be asked.
+export const STALL_FAILS = 4;
+// The same list told this many times in a row, with nothing passing between: shown, and never part of the list.
+export const STALL_TELLS = 4;
 // What a judge found is weighed by what happens if it is left: it blocks, or it is noted and handed on.
 export const WEIGHTS = ['blocks', 'noted'];
 
@@ -471,6 +476,25 @@ function standing(mine, hash, from) {
 const nothing = (hash) => /(^|\.)none$/.test(String(hash));
 
 /**
+ * How many times in a row, of this work's records, a check failed of the version its line is at now, counted back
+ * from the last. A pass, a run that could not be made, a failure of another version, or the owner's word on the line
+ * or on the list ends the count: mending and trying again is not running in place.
+ */
+function stallOf(since, line) {
+  let fails = 0;
+  let last = null;
+  for (let at = since.length - 1; at >= 0; at -= 1) {
+    const record = since[at];
+    if (record.type === 'musts' || (record.type === 'again' && record.key === line.key)) break;
+    if (record.type !== 'result' || record.key !== line.key) continue;
+    if (record.result !== 'fail' || record.hash !== line.hash) break;
+    fails += 1;
+    last ??= record.t;
+  }
+  return fails >= STALL_FAILS ? { fails, last } : null;
+}
+
+/**
  * How many versions of the work a judge found a line false of, since the line last passed, since the owner last
  * spoke to it (to keep looking, or to let it through), or since this work began; and when that came to as many as a
  * line is looked at. A judge's pass counts as the line passing when it was of the version the line was at, and no
@@ -536,6 +560,8 @@ export function look(root) {
   const results = records.filter((record) => record.type === 'result');
   // When this work began: a word the owner said of a version before then is of an earlier work.
   const from = started >= 0 ? records[started].t : '';
+  // This work's records: what was looked at and told since it began.
+  const ours = view.open ? records.slice(started) : [];
   view.lines = life.lines.map((line) => {
     const files = line.globs ? filesOf(root, line.globs, memo) : workFiles(root, life, [], memo);
     const hash = hashOf(root, files, memo);
@@ -545,7 +571,8 @@ export function look(root) {
     const state = valid ? valid.result : last ? 'stale' : 'unseen';
     const blocks = line.force === 'must' && (line.stage === null || (has(line.stage) && (touched(line.stage) || last !== null)));
     const { looks, since } = line.kind === 'judge' ? failedVersions(records, line.key, mine) : { looks: 0, since: null };
-    return { ...line, files, hash, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since };
+    const stall = line.kind === 'check' ? stallOf(ours, { key: line.key, hash }) : null;
+    return { ...line, files, hash, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall };
   });
 
   // What the owner entrusted in this work: judged from their words and the work itself.
@@ -622,8 +649,18 @@ export function look(root) {
   const mine = view.blocking.filter((line) => line.who === DO);
   // A line that has reached its looks is said once too: the session has to put it to the owner.
   const held = view.blocking.filter((line) => line.capped && line.who === OWNER);
-  view.sig = sha([...mine.map((line) => `${line.key}:${line.state}`), ...held.map((line) => `${line.key}:looks`)].sort().join('\n')).slice(0, 12);
+  // A line running in place is a new thing to say: once, and again when it has stopped and started again.
+  view.sig = sha([...mine.map((line) => `${line.key}:${line.state}${line.stall ? ':stall' : ''}`), ...held.map((line) => `${line.key}:looks`)].sort().join('\n')).slice(0, 12);
   view.at = sha(mine.map((line) => `${line.key}@${line.key === ASKED.key ? line.filesHash : line.hash ?? ''}`).sort().join('\n')).slice(0, 12);
+  // The same list told again and again over changing work, with nothing passing between: shown, never part of the list.
+  view.circling = null;
+  const tells = ours.filter((record) => record.type === 'told');
+  let same = 0;
+  while (same < tells.length && tells.at(-1 - same).sig === view.sig) same += 1;
+  if (same >= STALL_TELLS) {
+    const first = tells.at(-same).t;
+    if (!ours.some((record) => record.type === 'result' && record.result === 'pass' && record.t >= first)) view.circling = { tells: same };
+  }
   return view;
 }
 
@@ -732,7 +769,9 @@ export function renderStatus(view) {
     out.push(`  ${lineRow(line)}`, ...foundRows(line, '    '));
     if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${LAST_LOOK}`);
     if (view.blocking.some((left) => left.key === line.key && left.capped && left.who === OWNER)) out.push(`    ${heldWords(line)}`);
+    if (line.stall) out.push(`    ${stallWords(line)}`);
   }
+  if (view.circling) out.push(`  ${circlingWords(view)}`);
   if (view.mustChange) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange));
 
   out.push('', '권장 경로 (순서와 범위는 일에 맞게 고른다)');
@@ -750,6 +789,7 @@ export function renderStatus(view) {
       const label = line.state === 'stale' ? (line.last.result === 'fail' ? '고쳤지만 다시 안 봄' : '이전 버전에서만 봄') : line.state === 'fail' ? '지금 버전에서 통과 못 함' : stateWords(line);
       out.push(`  ${label} · ${line.id} · ${line.kind === 'check' ? `\`${line.text}\`` : line.text}${because(line.valid ?? line.last)}`, ...foundRows(line, '    '));
       if (line.capped) out.push(`    ${heldWords(line)}`);
+      if (line.stall) out.push(`    ${stallWords(line)}`);
     }
   }
 
@@ -766,6 +806,8 @@ export function renderStatus(view) {
   return out.join('\n');
 }
 
+const stallWords = (line) => `정체: ${line.id} — 같은 버전으로 같은 명령이 ${line.stall.fails}번 실패했다. 명령이나 검사 대상을 바꾸거나, 주인에게 묻는다.`;
+const circlingWords = (view) => `같은 남은 목록으로 멈추려 한 것이 ${view.circling.tells}번이고, 그 사이 통과한 줄이 없다. 같은 방법을 되풀이하지 말고 방법을 바꾸거나, 무엇이 막혔는지 주인에게 말한다.`;
 const LAST_LOOK = '마지막에 보는 줄이다. 다른 막는 줄이 모두 통과한 뒤에 본다';
 const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다. 빠진 것이 있으면 그것부터 만든다';
 const HOW = {
@@ -789,6 +831,7 @@ export function renderLeft(view) {
         out.push(`  ${lineRow(line)}`);
         const found = foundCount(line);
         if (found) out.push(`    ${found} (\`sz status\` 가 하나씩 보여 준다)`);
+        if (line.stall) out.push(`    ${stallWords(line)}`);
         if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : line.key === ASKED.key ? WHOLE : HOW[line.kind]}`);
         else if (who === OWNER) out.push(`    ${line.capped ? heldWords(line) : HOW.ask}`);
         else if (who === LATER) out.push(`    ${LAST_LOOK}`);
@@ -799,6 +842,7 @@ export function renderLeft(view) {
   group(OWNER, '주인의 말이 필요한 것');
   group(CANNOT, '확인하지 못한 것');
   group(LATER, '다른 줄이 통과한 뒤에 볼 것');
+  if (view.circling) out.push(circlingWords(view));
   return out.join('\n');
 }
 
