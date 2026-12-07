@@ -14,6 +14,10 @@ if (command === null) process.exit(0);
 const text = runs(command);
 const which = [
   [new RegExp(`${START}(sudo\\s+)?(pkill|killall)\\b`), 'every process a name or a pattern fits'],
+  // Ids picked out by a name or a pattern, handed to a kill in the same command: a pkill by another way.
+  [new RegExp(`${START}(sudo\\s+)?(pgrep|pidof|ps|jps)\\b[^;&\\n]*\\|[^;&\\n]*\\bxargs\\b[^;&|\\n]*\\bkill\\b`), 'every process a name or a pattern fits'],
+  [/\bkill\b[^;&\n]*(\$\(|`)\s*(sudo\s+)?(pgrep|pidof|ps|jps)\b/, 'every process a name or a pattern fits'],
+  [/\bkill\b[^;&\n]*(\$\(|`)\s*(sudo\s+)?fuser\b/, 'whatever is listening on a port'],
   [/\blsof\b[^;\n]*\|[^;\n]*\bkill\b/, 'whatever is listening on a port'],
   [/\bkill\b[^;\n]*(\$\(|`)\s*lsof\b/, 'whatever is listening on a port'],
   [/\bfuser\b[^;\n]*\s-\w*k/, 'whatever is listening on a port'],
