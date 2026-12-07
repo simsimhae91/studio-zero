@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 class ImageError extends Error {
@@ -40,6 +40,8 @@ const ART_RULES = [
   'No text inside the image (Korean lettering comes out wrong): leave room for the words, which are set in HTML.',
   "Originals only: no trademarked characters, logos, other products' mascots or a living artist's signature style.",
 ];
+/** What codex can open as a style reference. */
+const STYLE_TYPES = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
 /** One picture takes one to three minutes; a run is stopped at five. */
 const TIMEOUT_MS = 300_000;
 const LOGIN_TIMEOUT_MS = 10_000;
@@ -54,8 +56,9 @@ const MADE = 'image.png';
 const CODEX_FORCED = ['-c', 'forced_login_method="chatgpt"'];
 const CODEX_LOGIN_RE = /not logged in|chatgpt login is required/i;
 
-const USAGE = `사용법: sz-image make --prompt "<무엇을 담은 그림이고 어디에 쓰는지>" --out <경로>.png [--size WxH] [--json]
+const USAGE = `사용법: sz-image make --prompt "<무엇을 담은 그림이고 어디에 쓰는지>" --out <경로>.png [--size WxH] [--style-ref <그림 경로>] [--json]
   크기: ${SIZE_LIST}
+  --style-ref: codex가 먼저 이 그림을 열어 보고 화풍만 따른다(대상, 자세, 옷은 따르지 않는다). ${STYLE_TYPES.join(', ')}
   codex(ChatGPT 구독 로그인)로만 그림을 만듭니다. codex가 ~/.codex에 쓰므로 세션의 명령 샌드박스 밖에서 실행하세요.
   종료 코드: 0 만듦, 1 거절되었거나 시도했지만 실패, 3 명령 샌드박스에 막힘(샌드박스 밖에서 다시 실행)`;
 
@@ -81,7 +84,7 @@ function withoutKeys(env) {
 function readAsk(argv) {
   let values;
   try {
-    ({ values } = parseArgs({ args: argv, options: { prompt: { type: 'string' }, out: { type: 'string' }, size: { type: 'string' }, json: { type: 'boolean' } } }));
+    ({ values } = parseArgs({ args: argv, options: { prompt: { type: 'string' }, out: { type: 'string' }, size: { type: 'string' }, 'style-ref': { type: 'string' }, json: { type: 'boolean' } } }));
   } catch (err) {
     throw new ImageError(`인자를 읽지 못했습니다: ${err.message}\n${USAGE}`);
   }
@@ -96,13 +99,28 @@ function readAsk(argv) {
   const size = (values.size ?? '1024x1024').trim().toLowerCase().replace('×', 'x');
   if (!Object.hasOwn(SIZES, size)) throw new ImageError(`--size ${values.size}: 다음 중 하나여야 합니다. ${SIZE_LIST}`);
   const [width, height] = size.split('x').map(Number);
-  return { prompt, target, width, height, json: values.json === true };
+  let styleRef = null;
+  if (values['style-ref'] !== undefined) {
+    styleRef = resolve(values['style-ref'].trim());
+    if (!existsSync(styleRef)) throw new ImageError(`--style-ref ${styleRef}이 없습니다.`);
+    if (!statSync(styleRef).isFile()) throw new ImageError(`--style-ref ${styleRef}은 파일이 아닙니다. 그림 파일 경로를 주세요.`);
+    if (!STYLE_TYPES.includes(extname(styleRef).toLowerCase())) throw new ImageError(`--style-ref는 ${STYLE_TYPES.join(', ')} 그림이어야 합니다: ${styleRef}`);
+  }
+  return { prompt, target, width, height, styleRef, json: values.json === true };
 }
 
+/** The name the style reference is given in codex's folder: no path to quote, never the name of what it makes. */
+const styleName = (styleRef) => `style-ref${extname(styleRef).toLowerCase()}`;
+
 /** What codex is told: one original picture, the two rules, where to leave it, and to answer with its path only. */
-function brief({ prompt, width, height }, home) {
+function brief({ prompt, width, height, styleRef }, home) {
+  // A style held across pictures: codex looks at the reference first and takes its style, not its subject.
+  const style = styleRef
+    ? [`FIRST open the style reference image ${styleName(styleRef)} in the current working directory with view_image. Match its ART STYLE ONLY (line weight, shading, palette treatment, finish): do not copy the reference's subject, pose or outfit.`]
+    : [];
   return [
-    `Generate ONE original image, ${width}x${height} pixels: ${prompt}`,
+    ...style,
+    `${styleRef ? 'Then generate' : 'Generate'} ONE original image, ${width}x${height} pixels: ${prompt}`,
     `Rules: ${ART_RULES.join(' ')}`,
     "Make it with codex's own image generation only: do not call any MCP tool, connector or API for it.",
     `When it is generated, copy the PNG file codex wrote (under ${join(home, 'generated_images')}/) into the current working directory as ${MADE}, then make it exactly ${width}x${height} (sips -z ${height} ${width} ${MADE} on macOS). Do not create any other file.`,
@@ -322,6 +340,7 @@ async function makeImage(ask, env) {
   const work = mkdtempSync(join(tmpdir(), 'sz-image-'));
   const cleanup = () => rmSync(work, { recursive: true, force: true });
   const made = join(work, MADE);
+  if (ask.styleRef) copyFileSync(ask.styleRef, join(work, styleName(ask.styleRef)));
   const started = Date.now();
   const limit = timeLimit(env);
   let ran;

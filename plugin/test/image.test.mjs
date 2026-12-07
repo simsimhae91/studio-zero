@@ -25,14 +25,14 @@ function fakeCodex(root, mode) {
   writeFileSync(
     join(bin, 'codex'),
     `#!${process.execPath}
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 const MODE = ${JSON.stringify(mode)};
 const args = process.argv.slice(2);
 let input = '';
 if (args.at(-1) === '-') for await (const chunk of process.stdin) input += chunk;
-appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env), input }) + '\\n');
+appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env), input, files: args.includes('-C') ? readdirSync(args[args.indexOf('-C') + 1]) : [] }) + '\\n');
 if (args[0] === 'login') {
   if (MODE === 'apikey') { process.stderr.write('Logged in using an API key - sk-proj-***ABCD\\n'); process.exit(0); }
   if (MODE === 'none') { process.stderr.write('Not logged in\\n'); process.exit(1); }
@@ -212,16 +212,49 @@ test('API keys and other credentials never reach codex; settings do', async () =
   }
 });
 
+test('a style reference is put in codex\'s folder and looked at first, for its style only; without one the brief is as it was', async () => {
+  const p = place();
+  try {
+    const codex = fakeCodex(p.root, 'ok');
+    const ref = join(p.project, '참고 그림', 'hero 1.PNG');
+    mkdirSync(dirname(ref), { recursive: true });
+    writeFileSync(ref, 'a picture');
+    const run = await sz(p, codex.bin, ['make', '--prompt', PROMPT, '--out', 'assets/next.png', '--style-ref', ref]);
+    assert.equal(run.code, 0, run.text);
+    const exec = codex.calls().at(-1);
+    assert.deepEqual(exec.files, ['style-ref.png'], 'copied under a plain name, apart from the picture codex makes');
+    const [first, second] = exec.input.split('\n');
+    assert.match(first, /^FIRST open the style reference image style-ref\.png .* with view_image\. Match its ART STYLE ONLY/);
+    assert.match(first, /do not copy the reference's subject, pose or outfit/);
+    assert.match(second, /^Then generate ONE original image, 1024x1024 pixels: /);
+    assert.equal(sizeOf(join(p.project, 'assets', 'next.png')), '1024x1024');
+    assert.deepEqual(readdirSync(p.tmp), [], 'the copy goes with codex\'s folder');
+
+    const plain = await sz(p, codex.bin, ['make', '--prompt', PROMPT, '--out', 'assets/plain.png']);
+    assert.equal(plain.code, 0, plain.text);
+    const without = codex.calls().at(-1);
+    assert.deepEqual(without.files, []);
+    assert.match(without.input, /^Generate ONE original image, 1024x1024 pixels: /);
+    assert.doesNotMatch(without.input, /style-ref|view_image|ART STYLE/);
+  } finally {
+    p.done();
+  }
+});
+
 test('what the call asks is checked before codex is asked anything', async () => {
   const p = place();
   try {
     const codex = fakeCodex(p.root, 'ok');
+    writeFileSync(join(p.project, 'notes.txt'), 'not a picture');
     for (const [args, says] of [
       [['make', '--out', 'hero.png'], /--prompt가 없습니다/],
       [['make', '--prompt', PROMPT], /--out <경로>\.png가 없습니다/],
       [['make', '--prompt', PROMPT, '--out', 'hero.jpg'], /\.png로 끝나는/],
       [['make', '--prompt', PROMPT, '--out', 'hero.png', '--size', '800x600'], /1024x1024.*1600x900/],
       [['make', '--prompt', PROMPT, '--out', 'hero.png', '--name', 'hero'], /인자를 읽지 못했습니다/],
+      [['make', '--prompt', PROMPT, '--out', 'hero.png', '--style-ref', 'no-such.png'], /--style-ref .*no-such\.png이 없습니다/],
+      [['make', '--prompt', PROMPT, '--out', 'hero.png', '--style-ref', '.'], /--style-ref .*파일이 아닙니다/],
+      [['make', '--prompt', PROMPT, '--out', 'hero.png', '--style-ref', 'notes.txt'], /--style-ref는 .*\.png/],
       [['draw'], /모르는 명령입니다/],
     ]) {
       const run = await sz(p, codex.bin, args);
