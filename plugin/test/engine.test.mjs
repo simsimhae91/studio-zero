@@ -1505,7 +1505,8 @@ test('the files a judge opened are written with its verdict, as its own record s
 test('a judge that opened nothing with Read, or only sent readers, has that written too', () => {
   for (const [parts, delegated] of [
     [[], 0],
-    [[[{ type: 'tool_use', name: 'Agent', input: {} }, { type: 'tool_use', name: 'Task', input: {} }], [{ type: 'tool_use', name: 'Agent', input: {} }]], 3],
+    // A record replays earlier calls in later rows (api-request-blob): a call is counted once, by its id.
+    [[[{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }, { type: 'tool_use', id: 't2', name: 'Task', input: {} }], [{ type: 'tool_use', id: 't3', name: 'Agent', input: {} }], [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }, { type: 'tool_use', id: 't3', name: 'Agent', input: {} }]], 3],
   ]) {
     const p = project(ONE);
     p.owner('만들어 줘');
@@ -1524,8 +1525,9 @@ test('a path the judge read that is gone since does not stop the hook', () => {
   p.owner('만들어 줘');
   p.sz('start', 'shelf/thing.md');
   p.write('out/a.txt', 'v1');
-  const record = judgeRecord(p, 'j', new Date().toISOString(), [[{ type: 'tool_use', name: 'Read', input: { file_path: join(p.root, 'out', 'gone.txt') } }, { type: 'tool_use', name: 'Read', input: { file_path: 'out/a.txt' } }]]);
-  const ran = p.judge(m1(p, 'pass', { findings: [] }), { agent_transcript_path: record });
+  const record = judgeRecord(p, 'j', new Date().toISOString(), [[{ type: 'tool_use', name: 'Read', input: { file_path: join(p.root, 'out', 'gone.txt') } }, { type: 'tool_use', name: 'Read', input: { file_path: 'a.txt' } }]]);
+  // A path written relative is of the folder the judge was in.
+  const ran = p.judge(m1(p, 'pass', { findings: [] }), { agent_transcript_path: record, cwd: join(p.root, 'out') });
   assert.equal(ran.code, 0, ran.err);
   assert.deepEqual(p.ledger().find((one) => one.type === 'result').read, ['out/gone.txt', 'out/a.txt']);
   p.done();

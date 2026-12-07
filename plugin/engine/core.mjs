@@ -370,8 +370,8 @@ function inFolder(root, where) {
 }
 
 /** A path as the ledger keeps it: relative to the project when it is in it (through a link too), else whole. */
-export function placeIn(root, path) {
-  const whole = real(resolve(root, path));
+export function placeIn(root, path, base = root) {
+  const whole = real(resolve(base, path));
   return inFolder(root, whole) ? relative(real(root), whole) : whole;
 }
 
@@ -815,7 +815,7 @@ export function renderStatus(view) {
 }
 
 const stallWords = (line) => `정체: ${line.id} — 같은 버전으로 같은 명령이 ${line.stall.fails}번 실패했다. 명령이나 검사 대상을 바꾸거나, 주인에게 묻는다.`;
-const circlingWords = (view) => `같은 남은 목록으로 멈추려 한 것이 ${view.circling.tells}번이고, 그 사이 통과한 줄이 없다. 같은 방법을 되풀이하지 말고 방법을 바꾸거나, 무엇이 막혔는지 주인에게 말한다.`;
+export const circlingWords = (view) => `같은 남은 목록으로 멈추려 한 것이 ${view.circling.tells}번이고, 그 사이 통과한 줄이 없다. 같은 방법을 되풀이하지 말고 방법을 바꾸거나, 무엇이 막혔는지 주인에게 말한다.`;
 const LAST_LOOK = '마지막에 보는 줄이다. 다른 막는 줄이 모두 통과한 뒤에 본다';
 const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다. 빠진 것이 있으면 그것부터 만든다';
 const HOW = {

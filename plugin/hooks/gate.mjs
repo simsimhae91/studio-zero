@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, HEARD_KEPT, append, findRoot, hashOf, heardFile, heardOf, heldWords, look, openWork, placeIn, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, HEARD_KEPT, append, findRoot, hashOf, heardFile, heardOf, circlingWords, heldWords, look, openWork, placeIn, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
 const KEPT_FOR_DAYS = 30;
 
@@ -104,7 +104,7 @@ function subagentStop(call) {
   }
   const agent = call.agent_id ?? null;
   // Written beside every verdict of this look, and nothing in it changes one.
-  const opened = { read: [...new Set([...record.read].map((path) => placeIn(root, path)))], delegated: record.delegated };
+  const opened = { read: [...new Set([...record.read].map((path) => placeIn(root, path, call.cwd ?? root)))], delegated: record.delegated };
   // A judge woken again after its verdict says the same of the same version. Once is enough, unless it now says
   // otherwise or lists something it had not listed. A shorter telling of the same does not take the fuller one's place.
   const said = (key, hash, result, found) => {
@@ -208,7 +208,7 @@ function recordOf(transcript) {
   // What it opened, as its own record shows it: the files it read with the Read tool, in the order first opened, and
   // how many readers it sent. Only the Read tool: what it read by cat, sed, Grep or Glob is not here, and what a
   // reader it sent opened is in that reader's own record, so only the count of them is.
-  const found = { began: null, said: '', saidAt: -1, handed: '', handedAt: -1, read: new Set(), delegated: 0 };
+  const found = { began: null, said: '', saidAt: -1, handed: '', handedAt: -1, read: new Set(), delegated: 0, sent: new Set() };
   let rows;
   try {
     rows = readFileSync(transcript, 'utf8').trim().split('\n');
@@ -229,7 +229,11 @@ function recordOf(transcript) {
       if (part.type === 'text' && part.text.trim() !== '') [found.said, found.saidAt] = [part.text, at];
       else if (part.type === 'tool_use' && part.name === 'SubagentHandback' && typeof part.input?.message === 'string') [found.handed, found.handedAt] = [part.input.message, at];
       else if (part.type === 'tool_use' && part.name === 'Read' && typeof part.input?.file_path === 'string') found.read.add(part.input.file_path);
-      else if (part.type === 'tool_use' && (part.name === 'Agent' || part.name === 'Task')) found.delegated += 1;
+      // A call is counted once: a record also holds rows that replay earlier calls (api-request-blob).
+      else if (part.type === 'tool_use' && (part.name === 'Agent' || part.name === 'Task') && !found.sent.has(part.id ?? `${at}:${found.delegated}`)) {
+        found.sent.add(part.id ?? `${at}:${found.delegated}`);
+        found.delegated += 1;
+      }
     }
   });
   return found;
@@ -280,7 +284,7 @@ function stop(call) {
         decision: 'block',
         reason: fresh
           ? `sz: 아직 완료가 아니다 (${view.life.name}).\n${renderLeft(view)}\n\n지금 할 수 있는 것은 하고, 만드는 중이거나 주인을 기다리거나 할 수 없는 것이면 무엇이 남았고 왜인지를 주인에게 그대로 말하고 멈춘다. 작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다. \`sz status\` 가 전체를 보여 준다.`
-          : `sz: 지난번에 말한 뒤 작업물이 바뀌었고 남은 줄은 그대로다 (${view.life.name}): ${mine}.\n그 줄이 보는 것을 다 만들었으면 지금 확인을 받는다 (judge 는 id 를 주어 \`sz:judge\`, check 는 \`sz gate\`). 만드는 중이거나 주인을 기다리는 것이면 그렇게 말하고 멈춘다. \`sz status\` 가 전체를 보여 준다.`,
+          : `sz: 지난번에 말한 뒤 작업물이 바뀌었고 남은 줄은 그대로다 (${view.life.name}): ${mine}.\n그 줄이 보는 것을 다 만들었으면 지금 확인을 받는다 (judge 는 id 를 주어 \`sz:judge\`, check 는 \`sz gate\`). 만드는 중이거나 주인을 기다리는 것이면 그렇게 말하고 멈춘다. \`sz status\` 가 전체를 보여 준다.${view.circling ? `\n${circlingWords(view)}` : ''}`,
       });
     }
   }

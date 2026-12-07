@@ -150,5 +150,11 @@ test('told the same list four times with nothing passing between is shown, and i
   assert.ok(tells.every((told) => told.sig === view.sig), 'the signal does not change the list');
   assert.ok(renderStatus(view).includes('같은 남은 목록으로 멈추려 한 것이 4번이고'), renderStatus(view));
   assert.ok(renderLeft(view).includes('같은 남은 목록으로 멈추려 한 것이 4번이고'));
+  // The session hears it from the hook: the same list over changed work is said in the short telling, so it is there.
+  p.write('out/a.txt', 'round 5');
+  p.gate(1);
+  const said = p.stop();
+  assert.equal(said?.decision, 'block');
+  assert.ok(said.reason.includes('같은 남은 목록으로 멈추려 한 것이 4번이고'), said.reason);
   p.done();
 });
