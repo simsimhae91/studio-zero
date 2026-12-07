@@ -16,10 +16,10 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export const KINDS = ['check', 'judge', 'ask'];
+const KINDS = ['check', 'judge', 'ask'];
 export const ASKED = { id: 'asked', key: 'asked', kind: 'judge', text: '주인이 이번 일에 맡긴 것이 작업물에 다 있다' };
 export const MUSTS = { id: 'musts', key: 'musts', kind: 'ask', text: '필수 목록이 주인이 마지막으로 확인한 것과 같다' };
-export const FORMAT = { id: 'format', key: 'format', kind: 'check', text: '.sz/lifecycle.md 를 읽을 수 있다' };
+const FORMAT = { id: 'format', key: 'format', kind: 'check', text: '.sz/lifecycle.md 를 읽을 수 있다' };
 
 // How many versions of the work a judge line is looked at before more looks are the owner's to ask for.
 export const LOOKS = 5;
@@ -288,7 +288,7 @@ export function findRoot(from) {
   }
 }
 
-export function readLedger(root) {
+function readLedger(root) {
   const records = [];
   let unread = 0;
   let text = '';
@@ -356,7 +356,7 @@ const real = (path) => {
   }
 };
 /** Whether `where` is the folder `root` or inside it, the same folder however it is spelled. */
-export function inFolder(root, where) {
+function inFolder(root, where) {
   if (typeof where !== 'string' || where === '') return false;
   const rel = relative(real(root), real(where));
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -819,4 +819,4 @@ export function renderDone(view) {
   return out.join('\n');
 }
 
-export { DO, OWNER, CANNOT, LATER, STATE, STATUS, heldWords, newestChange, sha };
+export { DO, OWNER, LATER, heldWords, newestChange, sha };
