@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -217,6 +217,78 @@ test('a closed work costs a prompt nothing: the hook does not look, and writes n
     assert.match(ran.stderr, /lists 0 · stat 0 · read 0/, event);
   }
   assert.equal(p.ledger().length, before);
+  p.done();
+});
+
+/** The words of this work, as the ledger keeps them. */
+const saidIn = (p) => p.ledger().filter((record) => record.type === 'said').map((record) => record.text);
+
+test('a request typed in more than one message before the work starts is taken whole, in the order typed', () => {
+  const p = project(ONE);
+  p.owner('첫째: 로그인 화면');
+  p.hook('UserPromptSubmit', { prompt: '하위 폴더에서: 비밀번호 찾기도', cwd: join(p.root, 'src') });
+  p.owner('셋째: sz 로 해 줘');
+  p.sz('start', 'shelf/thing.md');
+  assert.deepEqual(saidIn(p), ['첫째: 로그인 화면', '하위 폴더에서: 비밀번호 찾기도', '셋째: sz 로 해 줘']);
+  assert.deepEqual(p.view().words.map((said) => said.text), saidIn(p));
+  p.done();
+});
+
+test('what the owner typed in another folder, or in a folder whose name only begins the same, is not this work', () => {
+  const p = project(ONE);
+  const twin = `${p.root}-2`;
+  mkdirSync(twin, { recursive: true });
+  p.owner('이 폴더의 일');
+  p.hook('UserPromptSubmit', { prompt: '다른 폴더의 일', cwd: tmpdir() });
+  p.hook('UserPromptSubmit', { prompt: '이름이 비슷한 폴더의 일', cwd: twin });
+  // The same folder spelled through a link (as /var and /private/var are on macOS) is this folder.
+  const link = `${p.root}-link`;
+  symlinkSync(p.root, link);
+  p.hook('UserPromptSubmit', { prompt: '링크로 들어온 이 폴더', cwd: link });
+  p.sz('start', 'shelf/thing.md');
+  assert.deepEqual(saidIn(p), ['이 폴더의 일', '링크로 들어온 이 폴더']);
+  rmSync(twin, { recursive: true, force: true });
+  rmSync(link, { force: true });
+  p.done();
+});
+
+test('a kept message an older engine wrote (one object, not a list) is still read, and a gone folder does not stop the reading', () => {
+  const p = project(ONE);
+  const file = join(p.root, '.heard', 'test-session.json');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ t: new Date(Date.now() - 1000).toISOString(), text: '예전 모양으로 남은 말', cwd: p.root, session: 'test-session' }));
+  p.hook('UserPromptSubmit', { prompt: '지워진 폴더에서 친 말', cwd: join(p.root, 'gone', 'away') });
+  p.owner('새로 친 말');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 3, 'the old message became the first of a list');
+  p.sz('start', 'shelf/thing.md');
+  assert.deepEqual(saidIn(p), ['예전 모양으로 남은 말', '지워진 폴더에서 친 말', '새로 친 말']);
+  p.done();
+});
+
+test('the list keeps the last 20 messages, and start writes none of them twice', () => {
+  const p = project(ONE);
+  for (let n = 1; n <= 23; n += 1) p.owner(`말 ${n}`);
+  const file = join(p.root, '.heard', 'test-session.json');
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((heard) => heard.text), Array.from({ length: 20 }, (_, k) => `말 ${k + 4}`));
+  p.sz('start', 'shelf/thing.md');
+  p.sz('start', 'shelf/thing.md');
+  assert.equal(saidIn(p).length, 20);
+  p.done();
+});
+
+test('the next work in a folder takes only what was typed after the last one, not its words again', () => {
+  const p = project(THING);
+  p.owner('첫 일: 하나 만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  p.judge({ ...present(p.view()), lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result: 'pass', why: '봤다' }] });
+  p.sz('gate');
+  assert.equal(p.view().status, 'closed');
+  p.owner('다음 일: 하나 더');
+  p.owner('다음 일의 두 번째 말');
+  p.sz('start');
+  assert.deepEqual(p.view().words.map((said) => said.text), ['다음 일: 하나 더', '다음 일의 두 번째 말']);
+  assert.equal(saidIn(p).filter((text) => text === '첫 일: 하나 만들어 줘').length, 1);
   p.done();
 });
 
@@ -646,7 +718,8 @@ test('done closes the work; later words are a new work only when it is started, 
   p.owner('설명서도 하나 써 줘');
   p.sz('start');
   const view = p.view();
-  assert.deepEqual(view.words.map((said) => said.text), ['설명서도 하나 써 줘']);
+  // Everything typed here since the last work is the next one's: a request is often more than one message.
+  assert.deepEqual(view.words.map((said) => said.text), ['고마워요', '설명서도 하나 써 줘']);
   assert.deepEqual([p.line('must.1').state, p.line('make.m1').state, view.asked.state], ['pass', 'pass', 'unseen']);
   assert.deepEqual(view.blocking.map((line) => line.id), ['asked'], 'only what is new has to be seen');
   p.done();

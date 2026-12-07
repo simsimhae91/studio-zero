@@ -11,7 +11,7 @@
 // words the owner typed, as the hook kept them.
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -335,22 +335,45 @@ export function heardFile(session) {
   return join(heardDir(), `${safe(session) || 'unknown'}.json`);
 }
 
-/** The last thing the owner typed in this session (or, where the session is not known, in this folder). */
-export function lastHeard(root, session) {
-  const read = (file) => {
-    try {
-      const heard = JSON.parse(readFileSync(file, 'utf8'));
-      return typeof heard?.text === 'string' && typeof heard?.t === 'string' ? heard : null;
-    } catch {
-      return null;
-    }
-  };
-  if (safe(session)) return read(heardFile(session));
-  let best = null;
+// How many of a session's messages are kept for a work that has not started yet.
+export const HEARD_KEPT = 20;
+
+/** A session's kept messages, oldest first. A file an older engine wrote holds one message, not a list. */
+export function heardOf(file) {
+  try {
+    const kept = JSON.parse(readFileSync(file, 'utf8'));
+    return (Array.isArray(kept) ? kept : [kept]).filter((heard) => typeof heard?.text === 'string' && typeof heard?.t === 'string');
+  } catch {
+    return [];
+  }
+}
+
+const real = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path); // a folder that is gone since
+  }
+};
+/** Whether `where` is the folder `root` or inside it, the same folder however it is spelled. */
+export function inFolder(root, where) {
+  if (typeof where !== 'string' || where === '') return false;
+  const rel = relative(real(root), real(where));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * What the owner typed in this folder or below it, in the order typed: in this session, or, where the session is not
+ * known, in the session that was last typed in here. A request is often more than one message.
+ */
+export function heardIn(root, session) {
+  const here = (file) => heardOf(file).filter((heard) => inFolder(root, heard.cwd));
+  if (safe(session)) return here(heardFile(session));
+  let best = [];
   try {
     for (const entry of globSync('*.json', { cwd: heardDir() })) {
-      const heard = read(join(heardDir(), entry));
-      if (heard && findRoot(heard.cwd ?? '') === root && (!best || heard.t > best.t)) best = heard;
+      const kept = here(join(heardDir(), entry));
+      if (kept.length > 0 && (best.length === 0 || kept.at(-1).t > best.at(-1).t)) best = kept;
     }
   } catch {
     // nothing kept yet
@@ -410,8 +433,7 @@ export function typedIn(log, root) {
       byProgram += 1;
       continue;
     }
-    const where = typeof record.cwd === 'string' ? resolve(record.cwd) : '';
-    if (where !== root && !where.startsWith(root + sep)) {
+    if (!inFolder(root, record.cwd)) {
       elsewhere += 1;
       continue;
     }

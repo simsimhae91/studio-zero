@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, append, findRoot, hashOf, heardFile, heldWords, look, openWork, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, HEARD_KEPT, append, findRoot, hashOf, heardFile, heardOf, heldWords, look, openWork, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
 const KEPT_FOR_DAYS = 30;
 
@@ -25,7 +25,8 @@ function heard(call) {
   const file = heardFile(call.session_id);
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ t: at, text, cwd: call.cwd ?? null, session: call.session_id ?? null }));
+    // Kept as a list: the request for a work that has not started yet is often more than one message.
+    writeFileSync(file, JSON.stringify([...heardOf(file), { t: at, text, cwd: call.cwd ?? null, session: call.session_id ?? null }].slice(-HEARD_KEPT)));
     const old = Date.now() - KEPT_FOR_DAYS * 86_400_000;
     for (const name of readdirSync(dirname(file))) {
       const path = `${dirname(file)}/${name}`;

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ASKED, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, lastHeard, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, versionOf } from './core.mjs';
+import { ASKED, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, heardIn, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, versionOf } from './core.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
 const say = (text) => process.stdout.write(`${text}\n`);
@@ -76,10 +76,13 @@ function start(name) {
     // once it makes or changes that artifact.
     const stages = Object.fromEntries(before.stages.map((stage) => [stage.id, stage.hash]));
     append(root, { type: 'start', lifecycle: life.name, source: source ?? before.source, stages, ...(first ? { baseline: baselineOf(life) } : {}) });
-    // The words that asked for this work were typed before the work existed. The hook kept them; they go in here.
-    const heard = lastHeard(root, process.env.CLAUDE_CODE_SESSION_ID);
-    const known = before.records.some((record) => record.type === 'said' && record.heardAt === heard?.t && record.text === heard?.text);
-    if (heard && !known) append(root, { type: 'said', text: heard.text, heardAt: heard.t });
+    // The words that asked for this work were typed before the work existed, often in more than one message. The hook
+    // kept them; those typed since the ledger last moved, and not in it already, go in here in the order typed.
+    const since = before.records.at(-1)?.t ?? '';
+    const known = new Set(before.records.filter((record) => record.type === 'said').map((record) => `${record.heardAt}\n${record.text}`));
+    for (const heard of heardIn(root, process.env.CLAUDE_CODE_SESSION_ID)) {
+      if (heard.t > since && !known.has(`${heard.t}\n${heard.text}`)) append(root, { type: 'said', text: heard.text, heardAt: heard.t });
+    }
   }
   say(renderStatus(look(root)));
 }
