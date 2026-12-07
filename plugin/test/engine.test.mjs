@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { filesOf, hashOf, look, parse } from '../engine/core.mjs';
+import { counts, filesOf, hashOf, look, parse } from '../engine/core.mjs';
 import { readVerdict } from '../hooks/gate.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -186,6 +186,37 @@ test("a pattern that begins with ! takes files away from its own list, so one st
   assert.ok(p.view().asked.files.includes('art/hero.png'), 'the whole work still holds it');
   p.write('.sz/sim.md', '1000 runs');
   assert.equal(p.line('build.m1').blocks, true);
+  p.done();
+});
+
+test('one look walks each list of paths once, and stats and reads each file once, however many lines look at it', () => {
+  const p = project(`# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n${Array.from({ length: 10 }, (_, k) => `- judge: 문장 ${k + 1}`).join('\n')}\n## also\ngoal: 하나 더\nartifact: out/**, notes.md\ndone:\n- judge: 하나 더 있다\n`);
+  p.owner('만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 0; n < 20; n += 1) p.write(`out/f${n}.txt`, `v${n}`);
+  p.write('notes.md', '메모');
+  for (const key of Object.keys(counts)) counts[key] = 0;
+  const view = look(p.root);
+  assert.equal(view.lines.length, 11);
+  assert.deepEqual({ ...counts }, { lists: 2, stat: 21, read: 21 }, 'two lists (out/**; out/** with notes.md), 21 files');
+  p.done();
+});
+
+test('a closed work costs a prompt nothing: the hook does not look, and writes nothing', () => {
+  const p = project(THING);
+  p.owner('하나 만들어 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('out/a.txt', 'v1');
+  p.judge({ ...present(p.view()), lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result: 'pass', why: '봤다' }] });
+  p.sz('gate');
+  assert.equal(p.view().status, 'closed');
+  const before = p.ledger().length;
+  const call = { session_id: 'test-session', cwd: p.root, hook_event_name: 'UserPromptSubmit', prompt: '고마워요' };
+  for (const event of ['UserPromptSubmit', 'Stop', 'SessionStart']) {
+    const ran = spawnSync(process.execPath, [HOOK], { cwd: p.root, encoding: 'utf8', input: JSON.stringify({ ...call, hook_event_name: event }), env: { ...process.env, SZ_HEARD_DIR: join(p.root, '.heard'), SZ_STATS: '1' } });
+    assert.match(ran.stderr, /lists 0 · stat 0 · read 0/, event);
+  }
+  assert.equal(p.ledger().length, before);
   p.done();
 });
 

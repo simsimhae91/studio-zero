@@ -27,6 +27,11 @@ export const LOOKS = 5;
 export const WEIGHTS = ['blocks', 'noted'];
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
+
+// What looking at the files cost: lists of paths walked, files statted, files read. `SZ_STATS=1` prints them when
+// the process ends.
+export const counts = { lists: 0, stat: 0, read: 0 };
+if (process.env.SZ_STATS === '1') process.on('exit', () => process.stderr.write(`sz stats: lists ${counts.lists} · stat ${counts.stat} · read ${counts.read}\n`));
 const splitList = (value) => value.split(/,(?![^{]*\})/).map((part) => part.trim()).filter(Boolean);
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -175,7 +180,11 @@ const isUnder = (paths, rel) => rel.split(sep).some((_, at, parts) => paths.has(
  * The files a list of globs names under root, sorted. A folder stands for everything in it, and a pattern that
  * begins with `!` takes away what it names (so one stage can be "everything but what the other stages make").
  */
-export function filesOf(root, globs) {
+export function filesOf(root, globs, memo) {
+  // Within one look, lines that name the same list share one walk of it.
+  const id = JSON.stringify(globs);
+  if (memo?.lists.has(id)) return memo.lists.get(id);
+  if (globs.length > 0) counts.lists += 1;
   const found = new Set();
   const not = new Set();
   const out = leftOut(root);
@@ -196,21 +205,31 @@ export function filesOf(root, globs) {
     const away = glob.startsWith('!');
     take((away ? glob.slice(1) : glob).trim().replace(/\/+$/, ''), away ? not : found);
   }
-  return [...found].filter((file) => !not.has(file)).sort();
+  const files = [...found].filter((file) => !not.has(file)).sort();
+  memo?.lists.set(id, files);
+  return files;
 }
 
 /** Every file the stages name, each stage's set joined (a stage's `!` takes away from that stage only), and more. */
-export function workFiles(root, life, more = []) {
-  const all = new Set(life.stages.flatMap((stage) => filesOf(root, stage.artifact)));
-  for (const file of filesOf(root, more.filter((glob) => !glob.startsWith('!')))) all.add(file);
+export function workFiles(root, life, more = [], memo) {
+  const all = new Set(life.stages.flatMap((stage) => filesOf(root, stage.artifact, memo)));
+  for (const file of filesOf(root, more.filter((glob) => !glob.startsWith('!')), memo)) all.add(file);
   return [...all].sort();
 }
 
-// Many lines look at the same files; a file is read once for as long as it stays the same file.
+// Many lines look at the same files. Within one look a file is statted once; within one process it is read once for
+// as long as it stays the same file.
 const read = new Map();
-function shaOfFile(path) {
+function shaOfFile(path, memo) {
+  if (memo?.shas.has(path)) return memo.shas.get(path);
+  const inside = readSha(path);
+  memo?.shas.set(path, inside);
+  return inside;
+}
+function readSha(path) {
   let version;
   try {
+    counts.stat += 1;
     const stat = statSync(path);
     version = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   } catch {
@@ -220,6 +239,7 @@ function shaOfFile(path) {
   if (kept?.version === version) return kept.sha;
   let inside;
   try {
+    counts.read += 1;
     inside = sha(readFileSync(path));
   } catch {
     inside = 'unreadable';
@@ -227,15 +247,16 @@ function shaOfFile(path) {
   read.set(path, { version, sha: inside });
   return inside;
 }
+
 /** One hash for a set of files (their paths and what is in them), and each file's own. */
-export function versionOf(root, files) {
-  const each = new Map(files.map((file) => [file, shaOfFile(join(root, file))]));
+export function versionOf(root, files, memo) {
+  const each = new Map(files.map((file) => [file, shaOfFile(join(root, file), memo)]));
   if (files.length === 0) return { hash: 'none', each };
   const all = createHash('sha256');
   for (const [file, inside] of each) all.update(`${file}\0${inside}\n`);
   return { hash: all.digest('hex').slice(0, 12), each };
 }
-export const hashOf = (root, files) => versionOf(root, files).hash;
+export const hashOf = (root, files, memo) => versionOf(root, files, memo).hash;
 
 /** What a list of globs covers now, read afresh: for a line after its command ran. */
 export function filesOfLine(root, life, line) {
@@ -287,6 +308,14 @@ export function readLedger(root) {
     }
   }
   return { records, unread };
+}
+
+/** Whether a work is open here, from the ledger alone: what a hook asks before it looks at any file. */
+export function openWork(root) {
+  if (!existsSync(join(root, '.sz', 'lifecycle.md'))) return false;
+  const { records } = readLedger(root);
+  const started = records.findLastIndex((record) => record.type === 'start');
+  return started !== -1 && records.findLastIndex((record) => record.type === 'done') < started;
 }
 
 export function append(root, record) {
@@ -456,6 +485,7 @@ export function look(root) {
   const life = parse(readFileSync(file, 'utf8'));
   const { records, unread } = readLedger(root);
   const view = { root, life, records, unread, errors: life.errors };
+  const memo = { lists: new Map(), shas: new Map() };
 
   const lastOf = (type) => records.findLastIndex((record) => record.type === type);
   const started = lastOf('start');
@@ -469,8 +499,8 @@ export function look(root) {
   view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told') ?? null : null;
 
   view.stages = life.stages.map((stage) => {
-    const files = filesOf(root, stage.artifact);
-    return { ...stage, files, hash: hashOf(root, files) };
+    const files = filesOf(root, stage.artifact, memo);
+    return { ...stage, files, hash: hashOf(root, files, memo) };
   });
   const stageOf = (stageId) => view.stages.find((stage) => stage.id === stageId);
   const has = (stageId) => stageOf(stageId).files.length > 0;
@@ -483,8 +513,8 @@ export function look(root) {
   // When this work began: a word the owner said of a version before then is of an earlier work.
   const from = started >= 0 ? records[started].t : '';
   view.lines = life.lines.map((line) => {
-    const files = line.globs ? filesOf(root, line.globs) : workFiles(root, life);
-    const hash = hashOf(root, files);
+    const files = line.globs ? filesOf(root, line.globs, memo) : workFiles(root, life, [], memo);
+    const hash = hashOf(root, files, memo);
     const mine = results.filter((record) => record.key === line.key);
     const valid = standing(mine, hash, from);
     const last = mine.at(-1) ?? null;
@@ -497,8 +527,8 @@ export function look(root) {
   // What the owner entrusted in this work: judged from their words and the work itself.
   const wordsHash = view.words.length === 0 ? 'none' : sha(view.words.map((said) => said.text).join('\n\0\n')).slice(0, 12);
   const lastAsked = view.open ? records.slice(started).findLast((record) => record.type === 'result' && record.key === ASKED.key) ?? null : null;
-  const askedFiles = workFiles(root, life, lastAsked?.saw ?? []);
-  const askedFilesHash = hashOf(root, askedFiles);
+  const askedFiles = workFiles(root, life, lastAsked?.saw ?? [], memo);
+  const askedFilesHash = hashOf(root, askedFiles, memo);
   const askedHash = `${wordsHash}.${askedFilesHash}`;
   const askedMine = view.open ? records.slice(started).filter((record) => record.type === 'result' && record.key === ASKED.key) : [];
   const askedValid = standing(askedMine, askedHash, from);

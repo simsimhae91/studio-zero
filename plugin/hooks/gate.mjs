@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, append, findRoot, hashOf, heardFile, heldWords, look, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, WEIGHTS, append, findRoot, hashOf, heardFile, heldWords, look, openWork, renderLeft, renderStatus, workFiles } from '../engine/core.mjs';
 
 const KEPT_FOR_DAYS = 30;
 
@@ -35,12 +35,12 @@ function heard(call) {
     // words that could not be kept outside the project are still kept inside it, below
   }
   const root = findRoot(call.cwd ?? process.cwd());
-  if (root && look(root).open) append(root, { type: 'said', text, heardAt: at });
+  if (root && openWork(root)) append(root, { type: 'said', text, heardAt: at });
 }
 
 function sessionStart(call) {
   const root = findRoot(call.cwd ?? process.cwd());
-  if (!root) return;
+  if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
   reply({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${renderStatus(view)}\n\n(sz 가 이 폴더의 진행 중인 일을 알려 준 것이다. \`sz status\` 가 같은 것을 다시 보여 준다.)` } });
@@ -88,7 +88,7 @@ function findingsOf(given) {
 function subagentStop(call) {
   if (!/^sz:judge$/.test(String(call.agent_type ?? ''))) return;
   const root = findRoot(call.cwd ?? process.cwd());
-  if (!root) return;
+  if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
   // The judge's report is its last message, or, where the harness has an agent hand its report back by a tool call
@@ -177,7 +177,7 @@ function subagentStop(call) {
 function launch(call) {
   if (!/^sz:judge$/.test(String(call.tool_input?.subagent_type ?? ''))) return;
   const root = findRoot(call.cwd ?? process.cwd());
-  if (!root) return;
+  if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
   const prompt = String(call.tool_input?.prompt ?? '');
@@ -245,7 +245,7 @@ function reportOf(record, message) {
 
 function stop(call) {
   const root = findRoot(call.cwd ?? process.cwd());
-  if (!root) return;
+  if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
   if (view.status === 'done') {
