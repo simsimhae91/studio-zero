@@ -11,6 +11,15 @@ import { readCommand, runs, START } from './shell.mjs';
 const command = await readCommand();
 if (command === null) process.exit(0);
 
+// `sz judge` may be exempted from the command sandbox so Codex can run in an isolated copy. Allowing shell chaining,
+// redirection, or command substitution on a `sz judge` line would let arbitrary commands ride outside the sandbox.
+if (/^\s*sz\s+judge\b/.test(command) && (/[;|&<>`\r\n]/.test(command) || /\$\(/.test(command))) {
+  process.stderr.write(
+    '`sz judge` must run as a standalone command with only line ids and its own flags (--with, --model, --effort, --help): no shell chaining, redirection, or command substitution (`;`, `|`, `&`, `>`, `<`, `$(`, backticks, newlines).\nRun `sz judge <id>…` by itself.\n',
+  );
+  process.exit(2);
+}
+
 const text = runs(command);
 
 // Where a command word stands: the start of the line or of a command after a separator, a substitution, or a loop's body.
