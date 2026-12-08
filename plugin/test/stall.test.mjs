@@ -158,3 +158,78 @@ test('told the same list four times with nothing passing between is shown, and i
   assert.ok(said.reason.includes('같은 남은 목록으로 멈추려 한 것이 4번이고'), said.reason);
   p.done();
 });
+
+function selfWritingProject() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-stall-self-')));
+  const env = { ...process.env, SZ_HEARD_DIR: join(root, '.heard'), CLAUDE_CODE_SESSION_ID: 'stall-self' };
+  const write = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  const sz = (...args) => {
+    const ran = spawnSync(process.execPath, [join(PLUGIN, 'bin', 'sz'), ...args], { cwd: root, encoding: 'utf8', env });
+    return `${ran.stdout}${ran.stderr}`;
+  };
+  const stop = () => {
+    const call = { session_id: 'stall-self', cwd: root, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: '했다' };
+    const ran = spawnSync(process.execPath, [join(PLUGIN, 'hooks', 'gate.mjs')], { cwd: root, encoding: 'utf8', env, input: JSON.stringify(call) });
+    return ran.stdout.trim() === '' ? null : JSON.parse(ran.stdout);
+  };
+  const life = `# buildish\n빌드 정체 시험\nruns: 없음\n\n## make\ngoal: out/ 이 선다\nartifact: out/**\nmust:\n- check: "${process.execPath}" make.mjs\n  on: out/**\n`;
+  write('shelf/stall.md', life);
+  write('make.mjs', `import { writeFileSync } from 'node:fs';\nwriteFileSync(\`out/app-\${Date.now()}-\${Math.random().toString(36).slice(2, 7)}.js\`, 'bundle');\nprocess.exit(1);\n`);
+  sz('start', 'shelf/stall.md');
+  write('out/a.txt', 'v1');
+  const gate = (times = 1) => {
+    for (let i = 0; i < times; i += 1) sz('gate', 'make.m1');
+  };
+  const line = () => look(root).lines.find((one) => one.id === 'make.m1');
+  return { root, write, sz, stop, gate, line, done: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+test('a failing check that rewrites its own output still stalls at 4 and resets when the session edits a file', () => {
+  const p = selfWritingProject();
+  p.gate(3);
+  assert.equal(p.line().stall, null);
+  p.gate(1);
+  assert.equal(p.line().stall?.fails, 4);
+  p.gate(1);
+  assert.equal(p.line().stall?.fails, 5);
+
+  p.write('out/a.txt', 'v2');
+  p.gate(1);
+  assert.equal(p.line().stall, null, 'editing a watched file breaks the chain');
+  p.gate(3);
+  assert.equal(p.line().stall?.fails, 4);
+  p.done();
+});
+
+test('Stop stays quiet across a self-writing failing check except on the first turn and when stall begins', () => {
+  const p = selfWritingProject();
+  const decisions = [];
+  let stallReason = '';
+  for (let turn = 1; turn <= 6; turn += 1) {
+    p.gate(1);
+    const out = p.stop();
+    decisions.push(out?.decision ?? 'quiet');
+    if (turn === 4) stallReason = out?.reason ?? '';
+  }
+  assert.deepEqual(decisions, ['block', 'quiet', 'quiet', 'block', 'quiet', 'quiet']);
+  assert.ok(stallReason.includes('정체: make.m1 — 같은 버전으로 같은 명령이 4번 실패했다'), stallReason);
+  const tells = readFileSync(join(p.root, '.sz', 'ledger.jsonl'), 'utf8').trim().split('\n').map((row) => JSON.parse(row)).filter((row) => row.type === 'told');
+  assert.equal(tells.length, 2);
+  p.done();
+});
+
+test('the failure chain is followed all the way back past 50 runs without drifting view.at', () => {
+  const p = selfWritingProject();
+  p.gate(1);
+  const firstBase = p.line().base;
+  const firstAt = look(p.root).at;
+  p.gate(54);
+  const after = p.line();
+  assert.equal(after.stall?.fails, 55);
+  assert.equal(after.base, firstBase);
+  assert.equal(look(p.root).at, firstAt);
+  p.done();
+});

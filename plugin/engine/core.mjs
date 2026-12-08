@@ -489,22 +489,38 @@ function standing(mine, hash, from) {
 const nothing = (hash) => /(^|\.)none$/.test(String(hash));
 
 /**
- * How many times in a row, of this work's records, a check failed of the version its line is at now, counted back
- * from the last. A pass, a run that could not be made, a failure of another version, or the owner's word on the line
- * or on the list ends the count: mending and trying again is not running in place.
+ * How many times in a row, of this work's records, a check failed without the session changing what the line looks
+ * at between runs, counted back from the last. Each failing run's `was` links back to the version left by the run
+ * before it, so a check that rewrites its own output still forms one chain. A pass, a run that could not be made, a
+ * change made between runs, or the owner's word on the line or on the list ends the count.
  */
 function stallOf(since, line) {
   let fails = 0;
   let last = null;
+  let want = line.hash;
   for (let at = since.length - 1; at >= 0; at -= 1) {
     const record = since[at];
     if (record.type === 'musts' || (record.type === 'again' && record.key === line.key)) break;
     if (record.type !== 'result' || record.key !== line.key) continue;
-    if (record.result !== 'fail' || record.hash !== line.hash) break;
+    if (record.result !== 'fail' || record.hash !== want) break;
     fails += 1;
     last ??= record.t;
+    want = record.was ?? record.hash;
   }
   return fails >= STALL_FAILS ? { fails, last } : null;
+}
+
+/** The oldest version in a check line's current unbroken chain of failures, for `view.at`. */
+function chainBase(since, line) {
+  let want = line.hash;
+  for (let at = since.length - 1; at >= 0; at -= 1) {
+    const record = since[at];
+    if (record.type === 'musts' || (record.type === 'again' && record.key === line.key)) break;
+    if (record.type !== 'result' || record.key !== line.key) continue;
+    if (record.result !== 'fail' || record.hash !== want) break;
+    want = record.was ?? record.hash;
+  }
+  return want;
 }
 
 /**
@@ -592,7 +608,8 @@ export function look(root) {
     const blocks = line.force === 'must' && (line.stage === null || (has(line.stage) && (touched(line.stage) || last !== null)));
     const { looks, since } = line.kind === 'judge' ? failedVersions(records, line.key, mine) : { looks: 0, since: null };
     const stall = line.kind === 'check' ? stallOf(ours, { key: line.key, hash }) : null;
-    return { ...line, files, hash, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall };
+    const base = line.kind === 'check' ? chainBase(ours, { key: line.key, hash }) : hash;
+    return { ...line, files, hash, base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall };
   });
 
   // What the owner entrusted in this work: judged from their words and the work itself.
@@ -671,7 +688,7 @@ export function look(root) {
   const held = view.blocking.filter((line) => line.capped && line.who === OWNER);
   // A line running in place is a new thing to say: once, and again when it has stopped and started again.
   view.sig = sha([...mine.map((line) => `${line.key}:${line.state}${line.stall ? ':stall' : ''}`), ...held.map((line) => `${line.key}:looks`)].sort().join('\n')).slice(0, 12);
-  view.at = sha(mine.map((line) => `${line.key}@${line.key === ASKED.key ? line.filesHash : line.hash ?? ''}`).sort().join('\n')).slice(0, 12);
+  view.at = sha(mine.map((line) => `${line.key}@${line.key === ASKED.key ? line.filesHash : line.base ?? line.hash ?? ''}`).sort().join('\n')).slice(0, 12);
   // The same list told again and again over changing work, with nothing passing between: shown, never part of the list.
   view.circling = null;
   const tells = ours.filter((record) => record.type === 'told');
