@@ -23,7 +23,7 @@ export const DEFAULT_EFFORT = 'medium';
 export const HIGH_EFFORT = 'high';
 const RUNNERS = ['codex'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-const TIMEOUT_MS = 600_000;
+const TIMEOUT_MS = 900_000;
 const OUTPUT_LIMIT = 2_000_000;
 
 const USAGE = `쓰는 법: sz judge [<id> …] [--with codex] [--model <모델>] [--effort low|medium|high|xhigh]
