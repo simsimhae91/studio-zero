@@ -1,13 +1,15 @@
-// sz: start · status · gate · answer · heard · list. Nothing here writes a pass on the session's word: `gate` writes
-// what a command's exit code said, `answer` writes the words the owner typed, as the hook kept them (to a line that
-// asks them, and to a judge line that has had its looks), and `heard` takes in what they typed before the work had a
-// ledger, from Claude Code's own record of the session.
+// sz: start · status · gate · judge · answer · heard · list. Nothing here writes a pass on the session's word: `gate`
+// writes what a command's exit code said, `judge` runs an independent judge in a temporary copy and writes its verdict,
+// `answer` writes the words the owner typed, as the hook kept them (to a line that asks them, and to a judge line that
+// has had its looks), and `heard` takes in what they typed before the work had a ledger, from Claude Code's own record
+// of the session.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ASKED, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, heardIn, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, versionOf } from './core.mjs';
+import { judge } from './judge.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
 const say = (text) => process.stdout.write(`${text}\n`);
@@ -232,6 +234,7 @@ if (Number(process.versions.node.split('.')[0]) < 22) refuse('sz 는 Node 22 이
 if (command === 'start') start(rest[0]);
 else if (command === 'status') status();
 else if (command === 'gate') gate(rest);
+else if (command === 'judge') process.exitCode = await judge(rest);
 else if (command === 'answer') answer(rest[0], rest.slice(1));
 else if (command === 'heard') heard(rest);
 else if (command === 'list') list();
@@ -241,6 +244,7 @@ else {
   start [<이름|파일>]   이 폴더에서 일을 시작한다. 이름 없이 부르면 이 폴더의 절차로 새 일을 시작한다
   status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
   gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
+  judge [<id> …]       임시 사본에서 독립 판정자(codex)를 돌려 결과를 장부에 적는다 (--model, --effort)
   answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다. 판정자가 여러 번 보고도 통과하지 못해 주인을 기다리는 judge 줄에는 yes 가 이대로 넘김, no 가 더 봄이다
   heard <세션 기록…>   sz 를 시작하기 전에 주인이 이 폴더에서 친 말을 Claude Code 의 세션 기록(.jsonl)에서 장부로 가져온다`);
   if (command && command !== 'help' && command !== '--help') process.exit(2);

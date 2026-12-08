@@ -22,6 +22,7 @@ sz 는 이름을 불러야 시작한다("sz 로", `/sz:run`). 요청이 관련 �
 | `sz start [<이름\|파일>]` | 이 폴더에서 일을 시작한다. 절차를 `.sz/lifecycle.md` 로 복사하고, 앞 일 뒤로 주인이 이 폴더에서 친 말을 친 순서대로 그 일의 말로 적는다 |
 | `sz status` | 무엇이 완료를 막는지, 무엇을 누가 봤는지, 정체·무시 목록 경고, 권장 경로, 주인이 이번 일에 한 말 원문 |
 | `sz gate [<id>…]` | 막는 `check` 줄 가운데 지금 버전에서 통과가 없는 것을 돌리고 종료 코드를 적는다 |
+| `sz judge [<id>…]` | 프로젝트 임시 사본에서 기본 판정자(Codex `gpt-6.2-sol`, 기본 `medium` · `asked`·`capped` 재판정은 자동 `high`)를 돌려 판정을 장부에 적는다. 명령 샌드박스 밖 |
 | `sz answer yes\|no [<id>]` | 주인이 친 말을 `ask` 줄에 붙인다. 주인이 말한 뒤에 파일이 바뀌었으면 거절한다. 판정자가 서로 다른 버전 다섯을 잇달아 보고도 통과하지 못한 `judge` 줄에도 붙인다: `no` 는 더 본다, `yes` 는 이대로 넘긴다 |
 | `sz heard <세션 기록…>` | sz 를 시작하기 전에 주인이 이 폴더에서 친 말을 Claude Code 세션 기록(.jsonl)에서 장부로 가져온다. 이미 하던 일을 sz 로 옮길 때 한 번 쓴다 |
 
@@ -79,7 +80,7 @@ sz 는 이름을 불러야 시작한다("sz 로", `/sz:run`). 요청이 관련 �
 
 ## Codex 에서
 
-엔진은 Claude Code 의 훅에 기대므로 현재 sz 는 Claude Code 에서 쓴다. Codex 교차 판정은 꺼져 있다 (`lifecycles/refs/owner.md`, 2026-12-03).
+엔진은 Claude Code 의 훅에 기대므로 작업 세션은 Claude Code 에서 쓴다. 기본 판정자는 `sz judge [<id>…]` (ChatGPT 구독 Codex, `--ignore-user-config`, `gpt-6.2-sol` · 기본 `medium`, `asked`·`capped` 재판정은 자동 `high`)를 APFS 임시 사본에서 실행하며, Codex 를 못 쓸 때만 `sz:judge`(Claude)로 본다(`lifecycles/refs/owner.md`, 2026-12-08).
 
 ## 이전 하네스
 

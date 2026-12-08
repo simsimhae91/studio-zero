@@ -1,0 +1,316 @@
+// `sz judge`: runs an independent judge in an isolated temporary copy of the project (APFS copy-on-write on macOS
+// when the parent folder is on the same volume, falling back to a full copy). The judge sees the exact same
+// `agents/judge.md` instructions and line ids, runs commands freely inside the copy without touching the project,
+// and the engine writes the parsed verdict back into the real ledger through the shared validator.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { ASKED, LATER, findRoot, heldWords, look, renderDone, renderLeft, renderStatus, append } from './core.mjs';
+import { readVerdict, recordVerdict } from './verdict.mjs';
+import { CODEX_FORCED, CODEX_LOGIN_RE, codexBin, codexHome, codexLogin, codexWords, parseCodexEvents, probeWrite, runCodex, withoutKeys } from '../tools/codex.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_BIN = join(HERE, '..', 'bin');
+const JUDGE_MD_PATH = join(HERE, '..', 'agents', 'judge.md');
+
+export const DEFAULT_RUNNER = 'codex';
+export const DEFAULT_MODEL = 'gpt-6.2-sol';
+export const DEFAULT_EFFORT = 'medium';
+export const HIGH_EFFORT = 'high';
+const RUNNERS = ['codex'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const TIMEOUT_MS = 600_000;
+const OUTPUT_LIMIT = 2_000_000;
+
+const USAGE = `쓰는 법: sz judge [<id> …] [--with codex] [--model <모델>] [--effort low|medium|high|xhigh]
+  기본값: --with ${DEFAULT_RUNNER} --model ${DEFAULT_MODEL} --effort ${DEFAULT_EFFORT} (asked 와 주인이 다시 보라고 한 capped 줄은 자동 ${HIGH_EFFORT})
+  프로젝트의 임시 사본(APFS copy-on-write)에서 독립 판정자를 실행하고 결과를 원본 장부에 적는다.
+  유저의 ~/.codex/config.toml 은 읽지 않으며 ChatGPT 구독 로그인으로만 실행한다(샌드박스 밖 실행 필요).
+  종료 코드: 0 판정 통과(또는 할 줄 없음), 1 통과 못 함·실패, 2 인자 오류·거절, 3 명령 샌드박스에 막힘`;
+
+const say = (text) => process.stdout.write(`${text}\n`);
+const warn = (text) => process.stderr.write(`${text}\n`);
+
+function isInside(parent, child) {
+  const rel = relative(resolve(parent), resolve(child));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function readAsk(argv) {
+  let values;
+  let positionals;
+  try {
+    ({ values, positionals } = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        with: { type: 'string' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    }));
+  } catch (err) {
+    return { error: `인자를 읽지 못했다: ${err.message}\n${USAGE}` };
+  }
+  if (values.help) return { help: true };
+  const runner = (values.with ?? DEFAULT_RUNNER).trim().toLowerCase();
+  if (!RUNNERS.includes(runner)) return { error: `--with ${values.with}: 지금은 ${RUNNERS.join(', ')} 만 쓸 수 있다.` };
+  const model = (values.model ?? DEFAULT_MODEL).trim();
+  if (model === '') return { error: '--model 값이 비어 있다.' };
+  const effort = values.effort === undefined ? null : values.effort.trim().toLowerCase();
+  if (effort !== null && !EFFORTS.includes(effort)) return { error: `--effort ${values.effort}: ${EFFORTS.join(', ')} 가운데 하나여야 한다.` };
+  const ids = [...new Set(positionals.map((id) => id.trim()).filter(Boolean))];
+  return { runner, model, effort, ids };
+}
+
+/** Final gate (`asked`) and lines re-opened by the owner after hitting the look cap (`again`) default to high effort. */
+function needsHigh(view, targets) {
+  if (targets.some((line) => line.key === ASKED.key)) return true;
+  const started = view.records.findLastIndex((record) => record.type === 'start');
+  const ours = started >= 0 ? view.records.slice(started) : view.records;
+  const retried = new Set(ours.filter((record) => record.type === 'again').map((record) => record.key));
+  return targets.some((line) => retried.has(line.key));
+}
+
+function loginRefusal(bin, login) {
+  const signIn = '`codex login`을 실행해 ChatGPT(이미 결제 중인 구독)로 로그인한 뒤 다시 실행하세요.';
+  switch (login.method) {
+    case 'missing':
+      return `Codex CLI가 설치되어 있지 않습니다(실행할 \`${bin}\`이 없음). 판정은 실행하지 않았습니다. npm install -g @openai/codex로 설치하고 ${signIn}`;
+    case 'none':
+      return `codex가 로그인되어 있지 않습니다. 판정은 실행하지 않았습니다. ${signIn}`;
+    case 'apikey':
+      return `codex가 API 키로 로그인되어 있습니다. API 키 과금을 막기 위해 판정을 실행하지 않았습니다(로그인 상태는 건드리지 않았습니다). ${signIn}`;
+    default:
+      return `codex 로그인 방식을 확인하지 못했습니다(\`codex login status\` 출력: ${JSON.stringify(login.text.replace(/\s+/g, ' ').trim().slice(0, 200))}). ChatGPT 로그인에서만 실행합니다. ${signIn}`;
+  }
+}
+
+function timeLimit(env) {
+  const given = Number(env.SZ_JUDGE_TIMEOUT_MS);
+  return Number.isInteger(given) && given > 0 ? given : TIMEOUT_MS;
+}
+
+/** Creates an isolated copy of `root`, preferring APFS copy-on-write on the same volume. */
+function makeCopy(root, env) {
+  const realRoot = realpathSync(root);
+  const custom = env.SZ_JUDGE_TMPDIR ? resolve(env.SZ_JUDGE_TMPDIR) : null;
+  const preferred = custom && !isInside(realRoot, custom) ? custom : dirname(realRoot);
+  let stage;
+  try {
+    stage = mkdtempSync(join(preferred, '.sz-judge-'));
+  } catch {
+    stage = mkdtempSync(join(tmpdir(), 'sz-judge-'));
+  }
+  const copyDir = join(stage, 'work');
+  let cp = spawnSync('cp', ['-cR', realRoot, copyDir], { encoding: 'utf8' });
+  if (cp.status !== 0) {
+    rmSync(copyDir, { recursive: true, force: true });
+    cp = spawnSync('cp', ['-R', realRoot, copyDir], { encoding: 'utf8' });
+  }
+  if (cp.status !== 0) {
+    rmSync(stage, { recursive: true, force: true });
+    throw new Error(`임시 사본을 만들지 못했다: ${(cp.stderr || cp.error?.message || '').trim()}`);
+  }
+  return { stage, copyDir, lastMsgFile: join(stage, 'last.md') };
+}
+
+function promptFor(ids) {
+  const body = readFileSync(JUDGE_MD_PATH, 'utf8').replace(/^---[\s\S]*?---\r?\n/, '').trim();
+  const label = ids.length === 1 ? 'this line id' : 'these line ids';
+  return `${body}\n\n---\nLook at ${label} only: ${ids.join(', ')}\n`;
+}
+
+const RESULT_LABEL = { pass: '통과', fail: '통과 못 함', cannot: '확인 못 함' };
+
+/** Runs `sz judge` and returns the process exit code (0, 1, 2, or 3). */
+export async function judge(argv, env = process.env) {
+  const ask = readAsk(argv);
+  if (ask.help) {
+    say(USAGE);
+    return 0;
+  }
+  if (ask.error) {
+    warn(`sz judge: ${ask.error}`);
+    return 2;
+  }
+  const root = findRoot(process.cwd());
+  if (!root) {
+    warn('이 폴더에는 시작한 절차가 없다.');
+    return 2;
+  }
+  const view = look(root);
+  if (!view.open) {
+    say(renderStatus(view));
+    return 0;
+  }
+  if (view.errors.length > 0) {
+    say(renderLeft(view));
+    return 1;
+  }
+
+  let targets;
+  if (ask.ids.length > 0) {
+    const resolved = [];
+    for (const id of ask.ids) {
+      const line = id === ASKED.id ? view.asked : view.lines.find((one) => one.id === id);
+      if (!line) {
+        warn(`그런 줄이 없다: ${id}`);
+        return 2;
+      }
+      if (line.kind !== 'judge') {
+        warn(`judge 는 judge 줄만 본다: ${line.id}(${line.kind})`);
+        return 2;
+      }
+      resolved.push(line);
+    }
+    const held = resolved.filter((line) => line.capped);
+    if (held.length > 0) {
+      const free = resolved.filter((line) => !line.capped).map((line) => line.id);
+      warn(`sz judge: 판정자를 부르지 않았다.\n${held.map((line) => `  ${line.id}: ${heldWords(line)}`).join('\n')}${free.length > 0 ? `\n다른 줄은 그 id 만 주어 다시 부른다: ${free.join(', ')}` : ''}`);
+      return 2;
+    }
+    targets = resolved;
+  } else {
+    const open = view.blocking.filter((line) => line.kind === 'judge' && line.who !== LATER);
+    const held = open.filter((line) => line.capped);
+    if (open.length > 0 && held.length === open.length) {
+      warn(`sz judge: 판정자를 부르지 않았다.\n${held.map((line) => `  ${line.id}: ${heldWords(line)}`).join('\n')}`);
+      return 2;
+    }
+    targets = open.filter((line) => !line.capped);
+    if (targets.length === 0) {
+      say('판정을 기다리는 judge 줄이 없다.');
+      return 0;
+    }
+  }
+
+  const bin = codexBin(env);
+  const cleanEnv = withoutKeys(env);
+  const runEnv = { ...cleanEnv, PATH: env.PATH ? `${PLUGIN_BIN}:${env.PATH}` : PLUGIN_BIN };
+  const login = await codexLogin(bin, runEnv);
+  if (login.method !== 'chatgpt') {
+    warn(`sz judge: ${loginRefusal(bin, login)}`);
+    return 1;
+  }
+
+  const home = codexHome(runEnv);
+  const homeCheck = probeWrite(home, { create: false, prefix: '.sz-judge-' });
+  if (!homeCheck.ok) {
+    const how = homeCheck.sandboxed
+      ? '세션의 명령 샌드박스 밖에서 다시 실행하세요(Bash 호출에 dangerouslyDisableSandbox: true).'
+      : `세션의 명령 샌드박스 안에서 실행했다면 밖에서 다시 실행하세요(Bash 호출에 dangerouslyDisableSandbox: true). 샌드박스 밖이었다면 이 사용자가 ${home}에 쓸 수 있어야 합니다.`;
+    warn(`sz judge: codex가 ${home}에 쓰는데, 이 명령은 그곳에 쓸 수 없습니다(${homeCheck.err.code ?? homeCheck.err.message}). 판정은 실행하지 않았습니다. ${how}`);
+    return homeCheck.sandboxed ? 3 : 1;
+  }
+
+  let staged;
+  try {
+    staged = makeCopy(root, env);
+  } catch (err) {
+    warn(`sz judge: ${err.message}`);
+    return 1;
+  }
+  const effort = ask.effort ?? (needsHigh(view, targets) ? HIGH_EFFORT : DEFAULT_EFFORT);
+  const cleanup = () => rmSync(staged.stage, { recursive: true, force: true });
+  const targetIds = targets.map((line) => line.id);
+  const prompt = promptFor(targetIds);
+  const began = new Date().toISOString();
+  const started = Date.now();
+  const limit = timeLimit(env);
+  let ran;
+  let lastMsg = '';
+  try {
+    const args = [
+      'exec',
+      '--ignore-user-config',
+      ...CODEX_FORCED,
+      '-m', ask.model,
+      '-c', `model_reasoning_effort="${effort}"`,
+      '--ephemeral',
+      '--skip-git-repo-check',
+      '-s', 'workspace-write',
+      '-C', staged.copyDir,
+      '--json',
+      '-o', staged.lastMsgFile,
+      '-',
+    ];
+    ran = await runCodex(bin, args, { cwd: staged.copyDir, input: prompt, env: runEnv, timeoutMs: limit, cleanup, outputLimit: OUTPUT_LIMIT });
+    if (existsSync(staged.lastMsgFile)) {
+      try {
+        lastMsg = readFileSync(staged.lastMsgFile, 'utf8');
+      } catch {
+        lastMsg = '';
+      }
+    }
+  } finally {
+    cleanup();
+  }
+
+  const seconds = Math.round((Date.now() - started) / 1000);
+  const events = parseCodexEvents(ran.out);
+  const message = lastMsg.trim() !== '' ? lastMsg : events.said;
+  const verdict = readVerdict(message);
+  const words = codexWords(ran.out);
+  const said = words ? `\ncodex의 마지막 말:\n${words}` : '';
+  const loginHint = CODEX_LOGIN_RE.test(ran.out) ? '\nChatGPT 로그인에서만 실행합니다. `codex login`을 실행해 ChatGPT로 로그인하세요.' : '';
+
+  if (ran.timedOut) {
+    warn(`sz judge: codex가 ${Math.round(limit / 1000)}초 안에 끝나지 않아 중단했습니다. 장부에 아무것도 적지 않았습니다.${said}`);
+    return 1;
+  }
+  if (!verdict) {
+    const detail = ran.code !== 0
+      ? `codex가 판정 없이 끝났습니다(${ran.code === null ? (ran.signal ?? '종료 코드 없음') : `종료 코드 ${ran.code}`}, ${seconds}초).`
+      : `codex의 마지막 말에서 판정 json 블록을 읽지 못했습니다(${seconds}초).`;
+    warn(`sz judge: ${detail} 장부에 아무것도 적지 않았습니다.${said}${loginHint}`);
+    return 1;
+  }
+
+  const fresh = look(root);
+  if (!fresh.open) {
+    warn('sz judge: 판정이 도는 동안 일이 닫혔다. 장부에 적지 않았다.');
+    return 1;
+  }
+  const { recorded, wrong } = recordVerdict({
+    root,
+    view: fresh,
+    verdict,
+    began,
+    agent: null,
+    from: null,
+    extra: { runner: ask.runner, model: ask.model, effort, commands: events.commands },
+    allowOdd: false,
+    allowEmptyFail: false,
+    includeAgent: false,
+  });
+
+  for (const row of recorded) {
+    const blocks = (row.findings ?? []).filter((f) => f.weight === 'blocks');
+    const noted = (row.findings ?? []).filter((f) => f.weight === 'noted');
+    const counts = [blocks.length > 0 ? `막는 것 ${blocks.length}` : '', noted.length > 0 ? `넘긴 것 ${noted.length}` : ''].filter(Boolean).join(' · ');
+    const lateTag = row.late ? ' · 이전 버전' : '';
+    say(`${RESULT_LABEL[row.result] ?? row.result} · ${row.id} · codex(${ask.model}, ${effort}, ${seconds}초, 명령 ${events.commands}회)${lateTag}${counts ? ` · ${counts}` : ''}${row.why ? ` — ${row.why}` : ''}`);
+    for (const one of blocks) say(`    [막는 것] ${one.where ? `${one.where} — ` : ''}${one.what}`);
+    for (const one of noted) say(`    [넘긴 것] ${one.where ? `${one.where} — ` : ''}${one.what}`);
+  }
+  if (wrong.length > 0) warn(`sz judge: ${wrong.join('\n')}`);
+  if (recorded.length === 0) {
+    if (wrong.length === 0) warn(`sz judge: 요청한 줄(${targetIds.join(', ')})에 대한 판정이 기록되지 않았습니다(${seconds}초).`);
+    return 1;
+  }
+
+  const after = look(root);
+  if (after.status === 'done') {
+    append(root, { type: 'done' });
+    say(renderDone(after));
+    return 0;
+  }
+  const allPassed = wrong.length === 0 && recorded.every((row) => row.result === 'pass' && !row.late);
+  return allPassed ? 0 : 1;
+}

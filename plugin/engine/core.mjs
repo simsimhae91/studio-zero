@@ -770,7 +770,8 @@ function because(record) {
   if (!record) return '';
   if (record.by === 'owner') return ` — 주인 ${when(record.saidAt)}: "${clip(record.words, 120)}"`;
   if (record.by === 'gate') return ` — ${record.exit === null ? '실행 못 함' : `exit ${record.exit}`}${record.out ? `: ${clip(record.out, 120)}` : ''}`;
-  return record.why ? ` — ${clip(record.why, 160)}` : '';
+  const who = record.runner ? `[${record.runner}${record.model ? ` ${record.model}` : ''}] ` : '';
+  return record.why || who ? ` — ${who}${clip(record.why, 160)}` : '';
 }
 
 function lineRow(line) {
@@ -853,10 +854,10 @@ export function renderStatus(view) {
 const stallWords = (line) => `정체: ${line.id} — 같은 버전으로 같은 명령이 ${line.stall.fails}번 실패했다. 명령이나 검사 대상을 바꾸거나, 주인에게 묻는다.`;
 export const circlingWords = (view) => `같은 남은 목록으로 멈추려 한 것이 ${view.circling.tells}번이고, 그 사이 통과한 줄이 없다. 같은 방법을 되풀이하지 말고 방법을 바꾸거나, 무엇이 막혔는지 주인에게 말한다.`;
 const LAST_LOOK = '마지막에 보는 줄이다. 다른 막는 줄이 모두 통과한 뒤에 본다';
-const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다. 빠진 것이 있으면 그것부터 만든다';
+const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz judge asked` 로 본다(Codex 를 못 쓸 때만 `sz:judge`). 빠진 것이 있으면 그것부터 만든다';
 const HOW = {
   check: '`sz gate` 가 명령을 돌려서 적는다',
-  judge: '이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz:judge` 를 부른다. 만드는 중이면 부르지 않고, 판정자가 보는 동안에는 그 줄이 보는 파일을 고치지 않는다. 판정은 훅이 적는다',
+  judge: '이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz judge <id>` 로 본다(Codex 를 못 쓸 때만 `sz:judge`). 만드는 중이면 부르지 않고, 판정자가 보는 동안에는 그 줄이 보는 파일을 고치지 않는다',
   ask: '주인이 친 말이 있어야 한다. 그 뒤 `sz answer yes|no <id>`',
 };
 

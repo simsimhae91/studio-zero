@@ -1,0 +1,394 @@
+// `sz judge`, run through `plugin/bin/sz` against a fake `codex` put first on PATH: no real codex, no network.
+// CODEX_HOME, SZ_HEARD_DIR and SZ_JUDGE_TMPDIR are each test's own, so ~/.codex and real projects are never touched.
+
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { look } from '../engine/core.mjs';
+
+const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SZ = join(PLUGIN, 'bin', 'sz');
+const HOOK = join(PLUGIN, 'hooks', 'gate.mjs');
+const KEYS = { OPENAI_API_KEY: 'sk-proj-test', CODEX_API_KEY: 'sk-codex-test', ANTHROPIC_API_KEY: 'sk-ant-test', GITHUB_TOKEN: 'gh-test', DATABASE_URL: 'postgres://u:p@db/app' };
+
+const LIFE = `# t
+하나 만든다.
+runs: 없음
+
+## make
+goal: 결과물이 있다
+artifact: out/**
+must:
+- check: test -f out/a.txt
+- judge: 결과물을 처음 보는 사람이 쓸 수 있다
+`;
+
+function fakeCodex(root, mode, opts = {}) {
+  const dir = mkdtempSync(join(root, `fake-${mode}-`));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const record = join(dir, 'calls.jsonl');
+  const pid = join(dir, 'codex.pid');
+  writeFileSync(
+    join(bin, 'codex'),
+    `#!${process.execPath}
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const MODE = ${JSON.stringify(mode)};
+const OPTS = ${JSON.stringify(opts)};
+const args = process.argv.slice(2);
+let input = '';
+if (args.at(-1) === '-') for await (const chunk of process.stdin) input += chunk;
+const copyDir = args.includes('-C') ? args[args.indexOf('-C') + 1] : null;
+const outFile = args.includes('-o') ? args[args.indexOf('-o') + 1] : null;
+appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), copyDir, env: Object.keys(process.env), input }) + '\\n');
+if (args[0] === 'login') {
+  if (MODE === 'apikey') { process.stderr.write('Logged in using an API key - sk-proj-***ABCD\\n'); process.exit(0); }
+  if (MODE === 'none') { process.stderr.write('Not logged in\\n'); process.exit(1); }
+  process.stderr.write('Logged in using ChatGPT\\n');
+  process.exit(0);
+}
+const say = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+say({ type: 'thread.started', thread_id: 'thread-1' });
+if (MODE === 'hang') { writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setInterval(() => {}, 1000); await new Promise(() => {}); }
+// Mutate a file inside the temporary copy to prove the real project stays untouched.
+if (copyDir && existsSync(join(copyDir, 'out', 'a.txt'))) {
+  writeFileSync(join(copyDir, 'out', 'a.txt'), 'mutated-by-judge');
+  writeFileSync(join(copyDir, 'out', 'scratch.tmp'), 'left-in-copy');
+}
+if (OPTS.mutateReal) {
+  writeFileSync(OPTS.mutateReal, 'changed-while-judging');
+}
+say({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'sz status', exit_code: 0 } });
+say({ type: 'item.completed', item: { id: 'c2', type: 'command_execution', command: 'cat out/a.txt', exit_code: 0 } });
+let reply = '판정 요약\\n\\n\`\`\`json\\n' + JSON.stringify(OPTS.verdict) + '\\n\`\`\`\\n';
+if (MODE === 'no-verdict') reply = '그냥 좋았습니다.';
+if (outFile) writeFileSync(outFile, reply);
+say({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: reply } });
+say({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 40 } });
+`,
+  );
+  chmodSync(join(bin, 'codex'), 0o755);
+  return {
+    bin,
+    pid,
+    calls: () => (existsSync(record) ? readFileSync(record, 'utf8').trim().split('\n').map((row) => JSON.parse(row)) : []),
+  };
+}
+
+function setup() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-judge-test-')));
+  const dirs = {
+    root,
+    project: join(root, 'project'),
+    codexHome: join(root, 'codex-home'),
+    heard: join(root, 'heard'),
+    stageTmp: join(root, 'stage-tmp'),
+  };
+  for (const dir of [dirs.project, dirs.codexHome, dirs.heard, dirs.stageTmp]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dirs.project, 'life.md'), LIFE);
+  const session = 'judge-test-session';
+  const baseEnv = {
+    ...process.env,
+    SZ_HEARD_DIR: dirs.heard,
+    CLAUDE_CODE_SESSION_ID: session,
+    CODEX_HOME: dirs.codexHome,
+    SZ_JUDGE_TMPDIR: dirs.stageTmp,
+  };
+  const here = {
+    ...dirs,
+    write(rel, text) {
+      mkdirSync(dirname(join(dirs.project, rel)), { recursive: true });
+      writeFileSync(join(dirs.project, rel), text);
+    },
+    hook(event, more = {}) {
+      const call = { session_id: session, transcript_path: join(root, 'none.jsonl'), cwd: dirs.project, hook_event_name: event, ...more };
+      const ran = spawnSync(process.execPath, [HOOK], { cwd: dirs.project, encoding: 'utf8', env: baseEnv, input: JSON.stringify(call) });
+      return { code: ran.status, out: ran.stdout, err: ran.stderr };
+    },
+    szSync(...args) {
+      const ran = spawnSync(process.execPath, [SZ, ...args], { cwd: dirs.project, encoding: 'utf8', env: baseEnv });
+      return { code: ran.status, out: ran.stdout, err: ran.stderr, text: `${ran.stdout}${ran.stderr}` };
+    },
+    szJudge(codexBinDir, args, extraEnv = {}) {
+      const env = {
+        ...baseEnv,
+        ...KEYS,
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
+        PATH: `${codexBinDir}:${process.env.PATH || ''}`,
+        ...extraEnv,
+      };
+      delete env.SZ_CODEX_BIN;
+      return new Promise((done) => {
+        const child = spawn(process.execPath, [SZ, 'judge', ...args], { cwd: dirs.project, env });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (chunk) => (out += chunk));
+        child.stderr.on('data', (chunk) => (err += chunk));
+        child.once('close', (code) => done({ code, out, err, text: out + err }));
+      });
+    },
+    ledger() {
+      const file = join(dirs.project, '.sz', 'ledger.jsonl');
+      return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((row) => JSON.parse(row)) : [];
+    },
+    view: () => look(dirs.project),
+    line: (id) => look(dirs.project).lines.find((one) => one.id === id),
+    done: () => rmSync(root, { recursive: true, force: true }),
+  };
+  here.hook('UserPromptSubmit', { prompt: 'out/a.txt 하나 만들어 줘' });
+  assert.equal(here.szSync('start', 'life.md').code, 0);
+  here.write('out/a.txt', 'hello world');
+  return here;
+}
+
+test('sz judge runs codex in an isolated copy with pinned model/effort, strips keys, and records verdict', async () => {
+  const p = setup();
+  try {
+    const at = p.line('make.m2').hash;
+    const codex = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m2', at, result: 'pass', why: '직접 열어 확인했다', findings: [] }] },
+    });
+    const run = await p.szJudge(codex.bin, ['make.m2']);
+    assert.equal(run.code, 0, run.text);
+    assert.match(run.out, /통과 · make\.m2 · codex\(gpt-6\.2-sol, medium,/);
+
+    // Original project files stay untouched despite fake codex mutating its copy, and the copy is cleaned up.
+    assert.equal(readFileSync(join(p.project, 'out', 'a.txt'), 'utf8'), 'hello world');
+    assert.equal(existsSync(join(p.project, 'out', 'scratch.tmp')), false);
+    assert.deepEqual(readdirSync(p.stageTmp), []);
+
+    // Verify flags, ChatGPT-only ordering, and credential stripping.
+    const [status, exec] = codex.calls();
+    assert.deepEqual(status.args, ['login', 'status']);
+    assert.equal(exec.args[0], 'exec');
+    assert.ok(exec.args.includes('--ignore-user-config'));
+    assert.ok(exec.args.includes('--ephemeral'));
+    assert.ok(exec.args.includes('forced_login_method="chatgpt"'));
+    assert.equal(exec.args[exec.args.indexOf('-m') + 1], 'gpt-6.2-sol');
+    assert.ok(exec.args.includes('model_reasoning_effort="medium"'));
+    assert.equal(exec.args[exec.args.indexOf('-s') + 1], 'workspace-write');
+    assert.notEqual(exec.copyDir, p.project);
+    for (const key of Object.keys(KEYS)) assert.ok(!exec.env.includes(key), `${key} leaked to codex`);
+    assert.ok(exec.env.includes('CLAUDE_CODE_MAX_OUTPUT_TOKENS'));
+    assert.match(exec.input, /Look at this line id only: make\.m2/);
+
+    // Verify ledger metadata & status output.
+    const row = p.ledger().findLast((r) => r.type === 'result' && r.id === 'make.m2');
+    assert.equal(row.result, 'pass');
+    assert.equal(row.by, 'judge');
+    assert.equal(row.runner, 'codex');
+    assert.equal(row.model, 'gpt-6.2-sol');
+    assert.equal(row.effort, 'medium');
+    assert.equal(row.commands, 2);
+    assert.equal(row.read, undefined);
+    assert.match(p.szSync('status').out, /\[codex gpt-6\.2-sol\] 직접 열어 확인했다/);
+  } finally {
+    p.done();
+  }
+});
+
+test('a codex fail with --effort high overrules an earlier Claude pass on the same version', async () => {
+  const p = setup();
+  try {
+    const at = p.line('make.m2').hash;
+    // Earlier Claude judge passes make.m2.
+    p.hook('SubagentStop', {
+      agent_id: 'c1',
+      agent_type: 'sz:judge',
+      stop_hook_active: false,
+      last_assistant_message: `\`\`\`json\n${JSON.stringify({ sz: 'verdict', lines: [{ id: 'make.m2', at, result: 'pass', why: '클로드 통과', findings: [] }] })}\n\`\`\``,
+    });
+    assert.equal(p.line('make.m2').state, 'pass');
+
+    const codex = fakeCodex(p.root, 'ok', {
+      verdict: {
+        sz: 'verdict',
+        lines: [{
+          id: 'make.m2',
+          at,
+          result: 'fail',
+          why: '중복 집계 결함 발견',
+          findings: [{ weight: 'blocks', where: 'out/a.txt:1', what: '실제 결함' }],
+        }],
+      },
+    });
+    const run = await p.szJudge(codex.bin, ['make.m2', '--effort', 'high', '--model', 'gpt-6.2-astra']);
+    assert.equal(run.code, 1, run.text);
+    assert.equal(p.line('make.m2').state, 'fail');
+    const [, exec] = codex.calls();
+    assert.equal(exec.args[exec.args.indexOf('-m') + 1], 'gpt-6.2-astra');
+    assert.ok(exec.args.includes('model_reasoning_effort="high"'));
+  } finally {
+    p.done();
+  }
+});
+
+test('a blocks finding forces pass to fail and a concurrent live edit marks the verdict late', async () => {
+  const p = setup();
+  try {
+    const at = p.line('make.m2').hash;
+    const codex1 = fakeCodex(p.root, 'ok', {
+      verdict: {
+        sz: 'verdict',
+        lines: [{
+          id: 'make.m2',
+          at,
+          result: 'pass',
+          why: '통과라고 적었지만 막는 게 있다',
+          findings: [{ weight: 'blocks', where: 'out/a.txt:1', what: '막는 결함' }],
+        }],
+      },
+    });
+    const run1 = await p.szJudge(codex1.bin, ['make.m2']);
+    assert.equal(run1.code, 1);
+    const row1 = p.ledger().findLast((r) => r.type === 'result' && r.id === 'make.m2');
+    assert.equal(row1.result, 'fail');
+    assert.equal(row1.gave, 'pass');
+
+    p.write('out/a.txt', 'fixed v2');
+    const v2 = p.line('make.m2').hash;
+    const codex2 = fakeCodex(p.root, 'ok', {
+      mutateReal: join(p.project, 'out', 'a.txt'),
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m2', at: v2, result: 'pass', why: 'v2 통과', findings: [] }] },
+    });
+    const run2 = await p.szJudge(codex2.bin, ['make.m2']);
+    assert.equal(run2.code, 1, run2.text);
+    const row2 = p.ledger().findLast((r) => r.type === 'result' && r.id === 'make.m2');
+    assert.equal(row2.late, true);
+    assert.equal(p.line('make.m2').state, 'stale');
+  } finally {
+    p.done();
+  }
+});
+
+test('auth refusal, sandbox EPERM, bad flags, non-judge line, and capped line stop before codex runs', async () => {
+  const p = setup();
+  try {
+    for (const mode of ['apikey', 'none']) {
+      const codex = fakeCodex(p.root, mode);
+      const run = await p.szJudge(codex.bin, ['make.m2']);
+      assert.equal(run.code, 1, `${mode}: ${run.text}`);
+      assert.equal(codex.calls().length, 1, `${mode}: only login status runs`);
+    }
+
+    // Bad flags & non-judge line: exit 2 before login check.
+    const codexOk = fakeCodex(p.root, 'ok', { verdict: { sz: 'verdict', lines: [] } });
+    assert.equal((await p.szJudge(codexOk.bin, ['make.m2', '--effort', 'ultra'])).code, 2);
+    assert.equal((await p.szJudge(codexOk.bin, ['make.m2', '--with', 'other'])).code, 2);
+    assert.equal((await p.szJudge(codexOk.bin, ['make.m1'])).code, 2);
+    assert.equal(codexOk.calls().length, 0);
+
+    // Sandbox EPERM on CODEX_HOME: exit 3.
+    const locked = join(p.root, 'locked-codex-home');
+    mkdirSync(locked, { recursive: true });
+    chmodSync(locked, 0o555);
+    try {
+      const run = await p.szJudge(codexOk.bin, ['make.m2'], { CODEX_HOME: locked });
+      assert.ok(run.code === 1 || run.code === 3, run.text);
+      assert.match(run.err, /쓸 수 없습니다/);
+      assert.equal(codexOk.calls().length, 1, 'login checked, exec never started');
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+
+    // Five failed versions cap the line: sz judge refuses with exit 2.
+    for (let i = 1; i <= 5; i += 1) {
+      p.write('out/a.txt', `attempt ${i}`);
+      const at = p.line('make.m2').hash;
+      p.hook('SubagentStop', {
+        agent_id: `c${i}`,
+        agent_type: 'sz:judge',
+        stop_hook_active: false,
+        last_assistant_message: `\`\`\`json\n${JSON.stringify({ sz: 'verdict', lines: [{ id: 'make.m2', at, result: 'fail', why: '실패', findings: [{ weight: 'blocks', where: 'out/a.txt', what: '부족' }] }] })}\n\`\`\``,
+      });
+    }
+    assert.equal(p.line('make.m2').capped, true);
+    const cappedRun = await p.szJudge(codexOk.bin, ['make.m2']);
+    assert.equal(cappedRun.code, 2, cappedRun.text);
+    assert.match(cappedRun.err, /판정자를 부르지 않았다/);
+  } finally {
+    p.done();
+  }
+});
+
+test('timeout stops codex and cleans up the temporary copy; passing asked closes the work', async () => {
+  const p = setup();
+  try {
+    const hang = fakeCodex(p.root, 'hang');
+    const timed = await p.szJudge(hang.bin, ['make.m2'], { SZ_JUDGE_TIMEOUT_MS: '800' });
+    assert.equal(timed.code, 1, timed.text);
+    assert.match(timed.err, /끝나지 않아 중단/);
+    assert.deepEqual(readdirSync(p.stageTmp), []);
+
+    // Pass check, judge make.m2, then judge asked to close the work.
+    assert.equal(p.szSync('gate', 'make.m1').code, 1); // still going until judge + asked
+    const at = p.line('make.m2').hash;
+    const codex1 = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m2', at, result: 'pass', why: '좋다', findings: [] }] },
+    });
+    assert.equal((await p.szJudge(codex1.bin, ['make.m2'])).code, 0);
+
+    const askedAt = p.view().asked.at;
+    const codex2 = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', asked: { at: askedAt, items: [{ item: 'out/a.txt 하나', result: 'present', where: 'out/a.txt' }], saw: ['out/a.txt'] } },
+    });
+    const closed = await p.szJudge(codex2.bin, ['asked']);
+    assert.equal(closed.code, 0, closed.text);
+    assert.match(closed.out, /완료/);
+    assert.equal(p.view().status, 'closed');
+    // `asked` automatically upgrades to high effort when --effort is omitted.
+    const [, askedExec] = codex2.calls();
+    assert.ok(askedExec.args.includes('model_reasoning_effort="high"'));
+    assert.equal(p.ledger().findLast((r) => r.type === 'result' && r.id === 'asked').effort, 'high');
+  } finally {
+    p.done();
+  }
+});
+
+test('a line re-opened after five failed versions automatically runs at high effort, while explicit --effort overrides', async () => {
+  const p = setup();
+  try {
+    for (let i = 1; i <= 5; i += 1) {
+      p.write('out/a.txt', `attempt ${i}`);
+      const at = p.line('make.m2').hash;
+      p.hook('SubagentStop', {
+        agent_id: `c${i}`,
+        agent_type: 'sz:judge',
+        stop_hook_active: false,
+        last_assistant_message: `\`\`\`json\n${JSON.stringify({ sz: 'verdict', lines: [{ id: 'make.m2', at, result: 'fail', why: '실패', findings: [{ weight: 'blocks', where: 'out/a.txt', what: '부족' }] }] })}\n\`\`\``,
+      });
+    }
+    assert.equal(p.line('make.m2').capped, true);
+    // Owner says keep looking (`sz answer no make.m2`), clearing cap with an `again` record.
+    p.hook('UserPromptSubmit', { prompt: '다시 봐줘' });
+    assert.equal(p.szSync('answer', 'no', 'make.m2').code, 0);
+    assert.equal(p.line('make.m2').capped, false);
+
+    p.write('out/a.txt', 'attempt 6');
+    const at = p.line('make.m2').hash;
+    const codexHigh = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m2', at, result: 'pass', why: '고쳐짐', findings: [] }] },
+    });
+    const run = await p.szJudge(codexHigh.bin, ['make.m2']);
+    assert.equal(run.code, 0, run.text);
+    assert.ok(codexHigh.calls()[1].args.includes('model_reasoning_effort="high"'));
+    assert.equal(p.ledger().findLast((r) => r.type === 'result' && r.id === 'make.m2').effort, 'high');
+
+    // Explicit --effort low overrides automatic high on `asked`.
+    const askedAt = p.view().asked.at;
+    const codexLow = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', asked: { at: askedAt, items: [{ item: 'out/a.txt 하나', result: 'present', where: 'out/a.txt' }], saw: ['out/a.txt'] } },
+    });
+    const override = await p.szJudge(codexLow.bin, ['asked', '--effort', 'low']);
+    assert.equal(override.code, 0, override.text);
+    assert.ok(codexLow.calls()[1].args.includes('model_reasoning_effort="low"'));
+    assert.equal(p.ledger().findLast((r) => r.type === 'result' && r.id === 'asked').effort, 'low');
+  } finally {
+    p.done();
+  }
+});

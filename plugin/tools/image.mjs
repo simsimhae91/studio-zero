@@ -11,12 +11,12 @@
 // Exit 0 made · 1 refused or tried and failed (bad arguments, codex missing, not on ChatGPT, no PNG) · 3 the
 // session's command sandbox stopped it: run it again outside · 2 a fault of this tool itself.
 
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { CODEX_FORCED, CODEX_LOGIN_RE, codexBin, codexHome, codexLogin, codexWords, probeWrite, runCodex, withoutKeys } from './codex.mjs';
 
 class ImageError extends Error {
   constructor(message, sandboxed = false) {
@@ -44,41 +44,15 @@ const ART_RULES = [
 const STYLE_TYPES = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
 /** One picture takes one to three minutes; a run is stopped at five. */
 const TIMEOUT_MS = 300_000;
-const LOGIN_TIMEOUT_MS = 10_000;
 const MAX_PROMPT = 4000;
-/** Only the end of codex's output is kept: its last words are there. */
-const OUTPUT_LIMIT = 60_000;
 /** A fixed name inside codex's folder, so the brief never carries a path that needs quoting. */
 const MADE = 'image.png';
-
-// Never given to `codex login status` (an API-key login would then read "Not logged in"), and never to a run over
-// an API-key login (codex then signs out and deletes ~/.codex/auth.json): so the login is asked first.
-const CODEX_FORCED = ['-c', 'forced_login_method="chatgpt"'];
-const CODEX_LOGIN_RE = /not logged in|chatgpt login is required/i;
 
 const USAGE = `사용법: sz-image make --prompt "<무엇을 담은 그림이고 어디에 쓰는지>" --out <경로>.png [--size WxH] [--style-ref <그림 경로>] [--json]
   크기: ${SIZE_LIST}
   --style-ref: codex가 먼저 이 그림을 열어 보고 화풍만 따른다(대상, 자세, 옷은 따르지 않는다). ${STYLE_TYPES.join(', ')}
   codex(ChatGPT 구독 로그인)로만 그림을 만듭니다. codex가 ~/.codex에 쓰므로 세션의 명령 샌드박스 밖에서 실행하세요.
   종료 코드: 0 만듦, 1 거절되었거나 시도했지만 실패, 3 명령 샌드박스에 막힘(샌드박스 밖에서 다시 실행)`;
-
-/** `$SZ_CODEX_BIN` (for tests), or `codex` on the PATH. */
-const codexBin = (env) => env.SZ_CODEX_BIN || 'codex';
-/** Where codex keeps its login and what it makes. */
-const codexHome = (env) => (env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(env.HOME || homedir(), '.codex'));
-
-// Credentials, by the words of their names: codex signs in on its own and needs none of them, and an API key in its
-// environment is a login that `codex login status` never shows. A count of tokens is a setting, not a key.
-const CREDENTIAL = [
-  /(^|_)(KEYS?|APIKEYS?|TOKENS?|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?)(_|$)/i,
-  /^(\w+_)?DATABASE_URL$/,
-  /^(PGPASSWORD|MYSQL_PWD|REDIS_URL|MONGO(DB)?_UR[IL])$/,
-];
-const TOKEN_COUNT = /(^|_)MAX_(\w+_)?TOKENS$/;
-
-function withoutKeys(env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => TOKEN_COUNT.test(name) || !CREDENTIAL.some((re) => re.test(name))));
-}
 
 /** What the call asks, checked whole before codex is asked anything. */
 function readAsk(argv) {
@@ -146,48 +120,6 @@ function pngSize(file) {
   }
 }
 
-/** What `codex login status` printed (it prints on stderr) → how codex is signed in. */
-function readLoginStatus(text, code) {
-  if (/logged in using chatgpt/i.test(text) && code === 0) return 'chatgpt';
-  if (/logged in using an api key/i.test(text)) return 'apikey';
-  if (/not logged in/i.test(text)) return 'none';
-  return 'unknown';
-}
-
-/**
- * Asked of codex itself before every run, not read from auth.json: codex may keep its login in the keychain.
- * Anything but a clear "Logged in using ChatGPT" is not ChatGPT.
- */
-function codexLogin(bin, env) {
-  return new Promise((done) => {
-    let out = '';
-    let settled = false;
-    let child;
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (child && child.exitCode === null) child.kill('SIGKILL');
-      done(result);
-    };
-    const timer = setTimeout(() => finish({ method: 'unknown', text: `codex login status가 ${LOGIN_TIMEOUT_MS / 1000}초 안에 답하지 않음` }), LOGIN_TIMEOUT_MS);
-    const failed = (err) => finish({ method: err.code === 'ENOENT' ? 'missing' : 'unknown', text: err.message });
-    try {
-      child = spawn(bin, ['login', 'status'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (err) {
-      failed(err);
-      return;
-    }
-    const add = (chunk) => {
-      if (out.length < 4000) out += chunk.toString('utf8');
-    };
-    child.stdout.on('data', add);
-    child.stderr.on('data', add);
-    child.once('error', failed);
-    child.once('close', (code) => finish({ method: readLoginStatus(out, code), text: out.trim() }));
-  });
-}
-
 function loginRefusal(bin, login) {
   const signIn = '`codex login`을 실행해 ChatGPT(이미 결제 중인 구독)로 로그인한 뒤 다시 실행하세요.';
   switch (login.method) {
@@ -204,112 +136,12 @@ function loginRefusal(bin, login) {
 
 /** A folder this command has to write in before codex starts; a denial there is reported, never spent through. */
 function mustWrite(dir, lead, { create }) {
-  try {
-    if (create) mkdirSync(dir, { recursive: true });
-    rmdirSync(mkdtempSync(join(dir, '.sz-image-')));
-  } catch (err) {
-    // No ~/.codex yet: codex makes it on its own.
-    if (!create && err.code === 'ENOENT') return;
-    const sandboxed = err.code === 'EPERM';
-    const how = sandboxed
-      ? '세션의 명령 샌드박스 밖에서 다시 실행하세요(Bash 호출에 dangerouslyDisableSandbox: true).'
-      : `세션의 명령 샌드박스 안에서 실행했다면 밖에서 다시 실행하세요(Bash 호출에 dangerouslyDisableSandbox: true). 샌드박스 밖이었다면 이 사용자가 ${dir}에 쓸 수 있어야 합니다.`;
-    throw new ImageError(`${lead} 이 명령은 그곳에 쓸 수 없습니다(${err.code ?? err.message}). 그림은 만들지 않았고 codex도 실행하지 않았습니다. ${how}`, sandboxed);
-  }
-}
-
-/**
- * What codex last said, from its --json stream: the error it ended on (its own usage limit, a refusal) when the
- * turn failed, else the model's last message, else the end of whatever it printed that was not an event.
- */
-function codexWords(out) {
-  let failed = '';
-  let error = '';
-  let said = '';
-  let completed = false;
-  const loose = [];
-  for (const line of out.split('\n')) {
-    if (line.trim() === '') continue;
-    let event = null;
-    try {
-      const parsed = JSON.parse(line);
-      if (typeof parsed === 'object' && parsed !== null) event = parsed;
-    } catch {
-      // Not an event: codex's own words on stderr.
-    }
-    if (!event) loose.push(line);
-    else if (event.type === 'turn.failed') failed = String(event.error?.message ?? 'the turn failed');
-    else if (event.type === 'error') error = String(event.message ?? '');
-    else if (event.type === 'turn.completed') completed = true;
-    else if (event.type === 'item.completed' && event.item?.type === 'agent_message' && String(event.item.text ?? '').trim() !== '') said = String(event.item.text);
-  }
-  return (failed || (!completed && error) || said || loose.join('\n').slice(-600)).trim();
-}
-
-/** What ends each codex run still going; on ctrl-c or a stopped background task, codex must not keep spending. */
-const running = new Set();
-const STOPS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-const stopAll = (signal) => {
-  for (const end of running) end();
-  process.exit(signal === 'SIGINT' ? 130 : 143);
-};
-
-/** One codex run in a process group of its own, so the time limit ends everything it started. */
-function runCodex(bin, argv, { cwd, input, env, timeoutMs, cleanup }) {
-  return new Promise((done) => {
-    let out = '';
-    let settled = false;
-    let child;
-    const killTree = () => {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Gone already.
-        }
-      }
-    };
-    const end = () => {
-      killTree();
-      cleanup();
-    };
-    const finish = (ran) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      running.delete(end);
-      if (running.size === 0) for (const signal of STOPS) process.off(signal, stopAll);
-      killTree();
-      done({ ...ran, out });
-    };
-    try {
-      child = spawn(bin, argv, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    } catch (err) {
-      done({ code: null, signal: null, timedOut: false, out: err.message });
-      return;
-    }
-    if (running.size === 0) for (const signal of STOPS) process.on(signal, stopAll);
-    running.add(end);
-    const timer = setTimeout(() => finish({ code: null, signal: null, timedOut: true }), timeoutMs);
-    // Decoded per stream: a Korean character split across two chunks stays one character.
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    const add = (chunk) => {
-      out += chunk;
-      if (out.length > OUTPUT_LIMIT) out = out.slice(-OUTPUT_LIMIT);
-    };
-    child.stdout.on('data', add);
-    child.stderr.on('data', add);
-    child.once('error', (err) => {
-      out += err.message;
-      finish({ code: null, signal: null, timedOut: false });
-    });
-    child.once('close', (code, signal) => finish({ code, signal, timedOut: false }));
-    child.stdin.on('error', () => {});
-    child.stdin.end(input);
-  });
+  const check = probeWrite(dir, { create, prefix: '.sz-image-' });
+  if (check.ok) return;
+  const how = check.sandboxed
+    ? '세션의 명령 샌드박스 밖에서 다시 실행하세요(Bash 호출에 dangerouslyDisableSandbox: true).'
+    : `세션의 명령 샌드박스 안에서 실행했다면 밖에서 다시 실행하세요(Bash 호출에 dangerouslyDisableSandbox: true). 샌드박스 밖이었다면 이 사용자가 ${dir}에 쓸 수 있어야 합니다.`;
+  throw new ImageError(`${lead} 이 명령은 그곳에 쓸 수 없습니다(${check.err.code ?? check.err.message}). 그림은 만들지 않았고 codex도 실행하지 않았습니다. ${how}`, check.sandboxed);
 }
 
 const timeLimit = (env) => {

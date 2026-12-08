@@ -682,7 +682,7 @@ test('stop: a list already said is said again, shortly, when the work has change
 
   const first = p.stop();
   assert.equal(first.said.decision, 'block');
-  assert.match(first.said.reason, /make\.m1[^\n]*\n {4}이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz:judge` 를 부른다\. 만드는 중이면 부르지 않고, 판정자가 보는 동안에는 그 줄이 보는 파일을 고치지 않는다/, 'the hold itself says when a look is due');
+  assert.match(first.said.reason, /make\.m1[^\n]*\n {4}이 줄이 보는 것을 다 만들었으면 id 를 주어 `sz judge <id>` 로 본다\(Codex 를 못 쓸 때만 `sz:judge`\)\. 만드는 중이면 부르지 않고, 판정자가 보는 동안에는 그 줄이 보는 파일을 고치지 않는다/, 'the hold itself says when a look is due');
   assert.match(first.said.reason, /작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다/);
   assert.equal(p.stop({ stop_hook_active: true }).said.decision, undefined, 'nothing changed: let go');
   assert.equal(p.stop().said.decision, undefined, 'and at a later stop with nothing changed');
@@ -726,7 +726,7 @@ test('stop: held for a new list and then finished in the same stretch, the sessi
   q.owner('초안 보여 주고 결과물까지 만들어 줘');
   q.sz('start', 'shelf/thing.md');
   q.write('draft.md', '초안');
-  assert.match(q.stop().said.reason, /asked [^\n]*\n {4}맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다/);
+  assert.match(q.stop().said.reason, /asked [^\n]*\n {4}맡긴 것이 작업물에 다 있다고 볼 때 `sz judge asked` 로 본다/);
   assert.equal(q.stop({ stop_hook_active: true }).said.decision, undefined);
   q.write('out/a.txt', '결과물');
   assert.match(q.stop().said.reason, /작업물이 바뀌었고 남은 줄은 그대로다 \(t\): asked\(judge\)/, 'the stop at the end of the work is the one that has to be asked');
@@ -773,7 +773,7 @@ test("what the owner entrusted is the last look: while anything else blocks it i
   assert.deepEqual(who(), { asked: 'do' });
   const last = p.stop();
   assert.equal(last.said.decision, 'block');
-  assert.match(last.said.reason, /asked [^\n]*\n {4}맡긴 것이 작업물에 다 있다고 볼 때 `sz:judge` 가 본다\. 빠진 것이 있으면 그것부터 만든다/, 'said as a look for when the work is whole, not as one more thing to have judged now');
+  assert.match(last.said.reason, /asked [^\n]*\n {4}맡긴 것이 작업물에 다 있다고 볼 때 `sz judge asked` 로 본다\(Codex 를 못 쓸 때만 `sz:judge`\)\. 빠진 것이 있으면 그것부터 만든다/, 'said as a look for when the work is whole, not as one more thing to have judged now');
 
   // The result is made: its own line comes first again.
   p.write('out/a.txt', '결과물');
@@ -1018,7 +1018,7 @@ test('a very long message is kept whole and shown cut short, with where the whol
 
 test('the engine names no domain: its code holds no word of any lifecycle it will ever run', () => {
   const words = /product|prototype|brief|game|novel|video|marketing|world|concept|document|improve|release|worth|제품|시안|브리프|게임|소설|영상|마케팅|세계관|컨셉|문서/i;
-  for (const file of ['engine/core.mjs', 'engine/cli.mjs', 'hooks/gate.mjs', 'bin/sz']) {
+  for (const file of ['engine/core.mjs', 'engine/cli.mjs', 'engine/verdict.mjs', 'engine/judge.mjs', 'hooks/gate.mjs', 'bin/sz']) {
     const code = readFileSync(join(PLUGIN, file), 'utf8');
     const found = code.split('\n').filter((row) => words.test(row));
     assert.deepEqual(found, [], `${file} names a domain`);
@@ -1620,4 +1620,30 @@ test('a path the judge read that is gone since does not stop the hook', () => {
   assert.equal(ran.code, 0, ran.err);
   assert.deepEqual(p.ledger().find((one) => one.type === 'result').read, ['out/gone.txt', 'out/a.txt']);
   p.done();
+});
+
+test('a non-empty agent transcript with no parseable assistant rows triggers a canary systemMessage', () => {
+  const p = project(ONE);
+  try {
+    p.owner('하나');
+    p.sz('start', 'shelf/thing.md');
+    p.write('out/a.txt', '1');
+    const broken = join(p.root, 'broken-transcript.jsonl');
+    writeFileSync(broken, `${JSON.stringify({ kind: 'v2_event', payload: { text: 'hello' } })}\n`);
+
+    const first = p.hook('SubagentStop', { agent_id: 'a1', agent_type: 'sz:judge', stop_hook_active: false, last_assistant_message: 'no json here', agent_transcript_path: broken });
+    assert.equal(first.said.decision, 'block');
+    assert.match(first.said.systemMessage, /하네스 기록 모양이 바뀌었을 수 있다/);
+
+    const second = p.hook('SubagentStop', { agent_id: 'a1', agent_type: 'sz:judge', stop_hook_active: true, last_assistant_message: 'still no json', agent_transcript_path: broken });
+    assert.equal(second.said.decision, undefined);
+    assert.match(second.said.systemMessage, /하네스 기록 모양이 바뀌었을 수 있다/);
+
+    const verdict = `\`\`\`json\n${JSON.stringify(m1(p, 'pass', { findings: [] }))}\n\`\`\``;
+    const third = p.hook('SubagentStop', { agent_id: 'a2', agent_type: 'sz:judge', stop_hook_active: false, last_assistant_message: verdict, agent_transcript_path: broken });
+    assert.equal(p.line('make.m1').state, 'pass');
+    assert.match(third.said.systemMessage, /하네스 기록 모양이 바뀌었을 수 있다/);
+  } finally {
+    p.done();
+  }
 });
