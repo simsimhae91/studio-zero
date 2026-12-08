@@ -184,24 +184,26 @@ const isUnder = (paths, rel) => rel.split(sep).some((_, at, parts) => paths.has(
 /**
  * The files a list of globs names under root, sorted. A folder stands for everything in it, and a pattern that
  * begins with `!` takes away what it names (so one stage can be "everything but what the other stages make").
+ * When `kept` is true, paths the project ignores in git are left out; when false, those paths stay so the engine
+ * can still tell whether a stage's folder holds anything on disk.
  */
-export function filesOf(root, globs, memo) {
-  // Within one look, lines that name the same list share one walk of it.
-  const id = JSON.stringify(globs);
+function walk(root, globs, memo, kept) {
+  // Within one look, lines that name the same list share one walk of it (kept and on-disk walks stay separate).
+  const id = `${kept ? '1' : '0'}:${JSON.stringify(globs)}`;
   if (memo?.lists.has(id)) return memo.lists.get(id);
   if (globs.length > 0) counts.lists += 1;
   const found = new Set();
   const not = new Set();
-  const out = leftOut(root);
+  const out = kept ? leftOut(root) : null;
   const take = (pattern, into) => {
     // The engine's own folder is named by the lifecycle, file by file; everything else goes by the project's list.
     const inside = pattern.startsWith('.sz');
     const at = (entry) => relative(root, join(entry.parentPath, entry.name));
-    const skip = (entry) => NEVER.has(entry.name) || (!inside && (entry.name === '.sz' || out.has(at(entry).split(sep).join('/'))));
+    const skip = (entry) => NEVER.has(entry.name) || (!inside && (entry.name === '.sz' || (out !== null && out.has(at(entry).split(sep).join('/')))));
     for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: skip })) {
       const rel = at(entry);
       if (rel === '' || rel === LEDGER || rel.split(sep).some((part) => NEVER.has(part))) continue;
-      if (!inside && isUnder(out, rel)) continue;
+      if (!inside && out !== null && isUnder(out, rel)) continue;
       if (entry.isFile()) into.add(rel);
       else if (entry.isDirectory() && !pattern.endsWith('**')) take(`${rel}/**`, into);
     }
@@ -214,6 +216,9 @@ export function filesOf(root, globs, memo) {
   memo?.lists.set(id, files);
   return files;
 }
+
+export const filesOf = (root, globs, memo) => walk(root, globs, memo, true);
+export const filesOnDisk = (root, globs, memo) => walk(root, globs, memo, false);
 
 /** Every file the stages name, each stage's set joined (a stage's `!` takes away from that stage only), and more. */
 export function workFiles(root, life, more = [], memo) {
@@ -556,14 +561,21 @@ export function look(root) {
 
   view.stages = life.stages.map((stage) => {
     const files = filesOf(root, stage.artifact, memo);
-    return { ...stage, files, hash: hashOf(root, files, memo) };
+    const hash = hashOf(root, files, memo);
+    const onDisk = files.length > 0 ? files : filesOnDisk(root, stage.artifact, memo);
+    const diskHash = files.length > 0 ? hash : hashOf(root, onDisk, memo);
+    return { ...stage, files, hash, seen: onDisk.length, diskHash };
   });
   const stageOf = (stageId) => view.stages.find((stage) => stage.id === stageId);
-  const has = (stageId) => stageOf(stageId).files.length > 0;
+  const has = (stageId) => {
+    const stage = stageOf(stageId);
+    return stage.files.length > 0 || stage.seen > 0;
+  };
   // A stage this work has made or changed. What was already here when the work started, and nobody has looked at
   // under this line, is not this work's to answer for: the owner's request says how much of the path is taken.
   const before = started === -1 ? null : records[started].stages ?? null;
-  const touched = (stageId) => !before || before[stageId] !== stageOf(stageId).hash;
+  const onDiskBefore = started === -1 ? null : records[started].disk ?? null;
+  const touched = (stageId) => !before || before[stageId] !== stageOf(stageId).hash || (onDiskBefore !== null && onDiskBefore[stageId] !== stageOf(stageId).diskHash);
 
   const results = records.filter((record) => record.type === 'result');
   // When this work began: a word the owner said of a version before then is of an earlier work.
@@ -770,6 +782,10 @@ export function renderStatus(view) {
   for (const error of view.errors) out.push(`형식 오류 ${error.line}번 줄: ${error.message}`);
   if (view.unread > 0) out.push(`장부에서 읽지 못한 줄: ${view.unread}`);
 
+  const disk = { lists: new Map(), shas: new Map() };
+  const ignoredNote = (line) => (line.hash === 'none' && line.globs && filesOnDisk(view.root, line.globs, disk).length > 0
+    ? `이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: \`${line.globs.join(', ')}\` — 통과는 버전 없는 통과가 된다. 검사가 쓰는 파일이 검사 대상이 아니면 \`on:\` 을 좁힌다.`
+    : null);
   const blocking = [...view.lines.filter((line) => line.blocks), ...(view.open ? [view.asked] : [])];
   out.push('', '완료를 막는 것');
   if (blocking.length === 0 && !view.mustChange) out.push('  (없음)');
@@ -778,13 +794,16 @@ export function renderStatus(view) {
     if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${LAST_LOOK}`);
     if (view.blocking.some((left) => left.key === line.key && left.capped && left.who === OWNER)) out.push(`    ${heldWords(line)}`);
     if (line.stall) out.push(`    ${stallWords(line)}`);
+    const note = ignoredNote(line);
+    if (note) out.push(`    ${note}`);
   }
   if (view.circling) out.push(`  ${circlingWords(view)}`);
   if (view.mustChange) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange));
 
   out.push('', '권장 경로 (순서와 범위는 일에 맞게 고른다)');
   for (const stage of view.stages) {
-    out.push(`  ${stage.id} · ${stage.files.length > 0 ? `있음(${stage.files.length})` : '없음'} · ${stage.artifact.join(', ')} · ${stage.goal}`);
+    const shown = stage.files.length > 0 ? `있음(${stage.files.length})` : stage.seen > 0 ? `있음(${stage.seen}, 무시됨)` : '없음';
+    out.push(`  ${stage.id} · ${shown} · ${stage.artifact.join(', ')} · ${stage.goal}`);
     for (const line of view.lines.filter((one) => one.stage === stage.id && !one.blocks)) out.push(`      ${line.force === 'must' ? '(이 단계를 만들거나 바꾸면 필수) ' : ''}${lineRow(line)}`);
     if (stage.refs.length > 0) out.push(`      refs: ${stage.refs.map((ref) => refPath(view, ref)).join(', ')}`);
   }
@@ -863,7 +882,7 @@ export function renderDone(view) {
   // What the owner let through of what they had entrusted is said with the report, not left for them to recall.
   const left = view.asked.valid?.by === 'owner' ? (view.asked.valid.items ?? []).filter((item) => item.result !== 'present') : [];
   if (left.length > 0) out.push(`    맡긴 것 가운데 없는 채로 넘긴 것 ${left.length}`, ...left.map((item) => `      - ${clip(item.item, 200)}${item.where ? ` — ${clip(item.where, 200)}` : ''}`));
-  const skipped = view.stages.filter((stage) => stage.files.length === 0).map((stage) => stage.id);
+  const skipped = view.stages.filter((stage) => stage.files.length === 0 && stage.seen === 0).map((stage) => stage.id);
   if (skipped.length > 0) out.push(`만들지 않은 단계: ${skipped.join(', ')}`);
   const unseen = view.lines.filter((line) => !line.blocks && line.force === 'done' && line.state !== 'pass');
   if (unseen.length > 0) {

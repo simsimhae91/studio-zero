@@ -75,7 +75,8 @@ function start(name) {
     // What each stage's artifact was when this work began: a stage's must lines are this work's to answer for
     // once it makes or changes that artifact.
     const stages = Object.fromEntries(before.stages.map((stage) => [stage.id, stage.hash]));
-    append(root, { type: 'start', lifecycle: life.name, source: source ?? before.source, stages, ...(first ? { baseline: baselineOf(life) } : {}) });
+    const disk = Object.fromEntries(before.stages.map((stage) => [stage.id, stage.diskHash]));
+    append(root, { type: 'start', lifecycle: life.name, source: source ?? before.source, stages, disk, ...(first ? { baseline: baselineOf(life) } : {}) });
     // The words that asked for this work were typed before the work existed, often in more than one message. The hook
     // kept them; those typed since the ledger last moved, and not in it already, go in here in the order typed.
     const since = before.records.at(-1)?.t ?? '';

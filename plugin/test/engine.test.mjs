@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { counts, filesOf, hashOf, look, parse } from '../engine/core.mjs';
+import { counts, filesOf, forget, hashOf, look, parse } from '../engine/core.mjs';
 import { readVerdict } from '../hooks/gate.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -171,6 +171,95 @@ test("what a project keeps out of its own history is not the work: a build folde
   assert.equal(p.line('build.m1').hash, before, 'building again is not a change to the work');
   p.write('src/app.js', 'run(2)');
   assert.notEqual(p.line('build.m1').hash, before);
+  p.done();
+});
+
+test('a stage whose artifact is ignored by git still blocks once this work builds into it, even before gate is named', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- check: "${process.execPath}" build.mjs\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  p.write('.gitignore', 'node_modules\ndist/\n');
+  p.write('src.js', '원본\n');
+  p.write('build.mjs', `import { mkdirSync, writeFileSync } from 'node:fs';\nmkdirSync('dist', { recursive: true });\nwriteFileSync('dist/app.js', 'built ' + Date.now());\nconsole.log('빌드 실패: 3 errors');\nprocess.exit(1);\n`);
+  p.owner('빌드해 줘');
+  p.sz('start', 'shelf/thing.md');
+  assert.equal(p.view().stages[0].seen, 0);
+  assert.equal(p.line('build.m1').blocks, false);
+
+  // Session runs the build itself before ever calling `sz gate`.
+  assert.equal(spawnSync(process.execPath, ['build.mjs'], { cwd: p.root }).status, 1);
+  forget(p.root);
+  const view = p.view();
+  assert.equal(view.stages[0].files.length, 0);
+  assert.equal(view.stages[0].seen, 1);
+  assert.equal(p.line('build.m1').hash, 'none');
+  assert.equal(p.line('build.m1').blocks, true);
+  assert.equal(view.status, 'going');
+
+  const status = p.sz('status');
+  assert.match(status.out, /build · 있음\(1, 무시됨\)/);
+  assert.match(status.out, /이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: `dist\/\*\*`/);
+
+  const gated = p.sz('gate');
+  assert.equal(gated.code, 1);
+  assert.match(gated.out, /통과 못 함 · build\.m1/);
+  p.done();
+});
+
+test('an ignored artifact already on disk before start does not block until this work changes it', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- check: "${process.execPath}" build.mjs\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  p.write('.gitignore', 'dist/\n');
+  p.write('dist/app.js', 'already here');
+  p.write('build.mjs', `import { writeFileSync } from 'node:fs';\nwriteFileSync('dist/app.js', 'changed ' + Date.now());\nprocess.exit(1);\n`);
+  p.owner('문서만 손봐 줘');
+  p.sz('start', 'shelf/thing.md');
+  assert.equal(p.view().stages[0].seen, 1);
+  assert.equal(p.line('build.m1').blocks, false);
+  const idle = p.sz('gate');
+  assert.doesNotMatch(idle.out, /통과 못 함|통과 ·/);
+
+  p.write('dist/app.js', 'rebuilt by this work');
+  forget(p.root);
+  assert.equal(p.line('build.m1').blocks, true);
+  const gated = p.sz('gate');
+  assert.equal(gated.code, 1);
+  assert.match(gated.out, /통과 못 함 · build\.m1/);
+  p.done();
+});
+
+test('a passing build into an ignored artifact folder clears the blocking check and is not reported as skipped', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- check: "${process.execPath}" build.mjs\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  p.write('.gitignore', 'dist/\n');
+  p.write('build.mjs', `import { mkdirSync, writeFileSync } from 'node:fs';\nmkdirSync('dist', { recursive: true });\nwriteFileSync('dist/app.js', 'ok');\n`);
+  p.owner('빌드해 줘');
+  p.sz('start', 'shelf/thing.md');
+  assert.equal(spawnSync(process.execPath, ['build.mjs'], { cwd: p.root }).status, 0);
+  forget(p.root);
+  const gated = p.sz('gate');
+  assert.match(gated.out, /통과 · build\.m1/);
+  assert.equal(p.line('build.m1').state, 'pass');
+  assert.equal(p.view().blocking.some((line) => line.id === 'build.m1'), false);
+  p.judge({ ...present(p.view()) });
+  const closed = p.hook('Stop');
+  assert.equal(p.view().status, 'closed');
+  assert.doesNotMatch(closed?.systemMessage ?? '', /만들지 않은 단계/);
+  assert.doesNotMatch(p.sz('status').out, /build · 없음/);
+  p.done();
+});
+
+test('ignored-artifact status warning also appears on judge and ask lines looking only at ignored paths', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- judge: 번들이 켜진다\n- ask: 주인이 번들을 확인했다\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  p.write('.gitignore', 'dist/\n');
+  p.owner('빌드해 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.write('dist/app.js', 'built');
+  forget(p.root);
+  const status = p.sz('status').out;
+  assert.match(status, /build · 있음\(1, 무시됨\)/);
+  const warns = status.match(/이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: `dist\/\*\*`/g) ?? [];
+  assert.equal(warns.length, 2, status);
   p.done();
 });
 
