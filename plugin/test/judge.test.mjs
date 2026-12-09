@@ -44,8 +44,9 @@ const args = process.argv.slice(2);
 let input = '';
 if (args.at(-1) === '-') for await (const chunk of process.stdin) input += chunk;
 const copyDir = args.includes('-C') ? args[args.indexOf('-C') + 1] : null;
+const addDir = args.includes('--add-dir') ? args[args.indexOf('--add-dir') + 1] : null;
 const outFile = args.includes('-o') ? args[args.indexOf('-o') + 1] : null;
-appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), copyDir, env: Object.keys(process.env), input }) + '\\n');
+appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), copyDir, addDir, tmpdir: process.env.TMPDIR, tmp: process.env.TMP, temp: process.env.TEMP, env: Object.keys(process.env), input }) + '\\n');
 if (args[0] === 'login') {
   if (MODE === 'apikey') { process.stderr.write('Logged in using an API key - sk-proj-***ABCD\\n'); process.exit(0); }
   if (MODE === 'none') { process.stderr.write('Not logged in\\n'); process.exit(1); }
@@ -59,6 +60,9 @@ if (MODE === 'hang') { writeFileSync(${JSON.stringify(pid)}, String(process.pid)
 if (copyDir && existsSync(join(copyDir, 'out', 'a.txt'))) {
   writeFileSync(join(copyDir, 'out', 'a.txt'), 'mutated-by-judge');
   writeFileSync(join(copyDir, 'out', 'scratch.tmp'), 'left-in-copy');
+}
+if (process.env.TMPDIR && existsSync(process.env.TMPDIR)) {
+  writeFileSync(join(process.env.TMPDIR, 'judge-scratch.png'), 'scratch-artifact');
 }
 if (OPTS.mutateReal) {
   writeFileSync(OPTS.mutateReal, 'changed-while-judging');
@@ -173,9 +177,16 @@ test('sz judge runs codex in an isolated copy with pinned model/effort, strips k
     assert.ok(exec.args.includes('model_reasoning_effort="medium"'));
     assert.equal(exec.args[exec.args.indexOf('-s') + 1], 'workspace-write');
     assert.notEqual(exec.copyDir, p.project);
+    assert.equal(exec.tmpdir, exec.addDir, 'TMPDIR is explicitly granted via --add-dir');
+    assert.equal(exec.tmp, exec.tmpdir);
+    assert.equal(exec.temp, exec.tmpdir);
+    assert.ok(exec.tmpdir.startsWith(p.stageTmp), 'TMPDIR sits inside the staged run folder');
+    assert.equal(existsSync(exec.tmpdir), false, 'scratch TMPDIR and everything written to it are cleaned up');
     for (const key of Object.keys(KEYS)) assert.ok(!exec.env.includes(key), `${key} leaked to codex`);
     assert.ok(exec.env.includes('CLAUDE_CODE_MAX_OUTPUT_TOKENS'));
     assert.match(exec.input, /Look at this line id only: make\.m2/);
+    assert.match(exec.input, /isolated disposable copy/);
+    assert.match(exec.input, /\$TMPDIR/);
 
     // Verify ledger metadata & status output.
     const row = p.ledger().findLast((r) => r.type === 'result' && r.id === 'make.m2');

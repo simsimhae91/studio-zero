@@ -4,7 +4,7 @@
 // and the engine writes the parsed verdict back into the real ledger through the shared validator.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,14 +100,20 @@ function timeLimit(env) {
 function makeCopy(root, env) {
   const realRoot = realpathSync(root);
   const custom = env.SZ_JUDGE_TMPDIR ? resolve(env.SZ_JUDGE_TMPDIR) : null;
-  const preferred = custom && !isInside(realRoot, custom) ? custom : dirname(realRoot);
-  let stage;
-  try {
-    stage = mkdtempSync(join(preferred, '.sz-judge-'));
-  } catch {
-    stage = mkdtempSync(join(tmpdir(), 'sz-judge-'));
+  const bases = [...(custom && !isInside(realRoot, custom) ? [custom] : []), dirname(realRoot), tmpdir()];
+  let stage = null;
+  let lastErr = null;
+  for (const base of bases) {
+    try {
+      stage = mkdtempSync(join(base, base === tmpdir() ? 'sz-judge-' : '.sz-judge-'));
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
   }
+  if (!stage) throw new Error(`임시 폴더를 만들지 못했다: ${lastErr?.message ?? ''}`);
   const copyDir = join(stage, 'work');
+  const scratchDir = join(stage, 'tmp');
   let cp = spawnSync('cp', ['-cR', realRoot, copyDir], { encoding: 'utf8' });
   if (cp.status !== 0) {
     rmSync(copyDir, { recursive: true, force: true });
@@ -117,13 +123,19 @@ function makeCopy(root, env) {
     rmSync(stage, { recursive: true, force: true });
     throw new Error(`임시 사본을 만들지 못했다: ${(cp.stderr || cp.error?.message || '').trim()}`);
   }
-  return { stage, copyDir, lastMsgFile: join(stage, 'last.md') };
+  mkdirSync(scratchDir, { recursive: true });
+  return { stage, copyDir, scratchDir, lastMsgFile: join(stage, 'last.md') };
 }
 
 function promptFor(ids) {
   const body = readFileSync(JUDGE_MD_PATH, 'utf8').replace(/^---[\s\S]*?---\r?\n/, '').trim();
   const label = ids.length === 1 ? 'this line id' : 'these line ids';
-  return `${body}\n\n---\nLook at ${label} only: ${ids.join(', ')}\n`;
+  return [
+    body,
+    '---',
+    `Look at ${label} only: ${ids.join(', ')}`,
+    'You are already running inside an isolated disposable copy of the project; nothing you write here changes the real project, so do not copy the whole project again. Put any extra scratch files, screenshots, or notes under `$TMPDIR` (never hardcoded `/tmp` or `/private/tmp`); everything under this run directory is removed automatically when you finish.',
+  ].join('\n\n') + '\n';
 }
 
 const RESULT_LABEL = { pass: '통과', fail: '통과 못 함', cannot: '확인 못 함' };
@@ -223,11 +235,13 @@ export async function judge(argv, env = process.env) {
       '--skip-git-repo-check',
       '-s', 'workspace-write',
       '-C', staged.copyDir,
+      '--add-dir', staged.scratchDir,
       '--json',
       '-o', staged.lastMsgFile,
       '-',
     ];
-    ran = await runCodex(bin, args, { cwd: staged.copyDir, input: prompt, env: runEnv, timeoutMs: limit, cleanup, outputLimit: OUTPUT_LIMIT });
+    const judgeEnv = { ...runEnv, TMPDIR: staged.scratchDir, TMP: staged.scratchDir, TEMP: staged.scratchDir };
+    ran = await runCodex(bin, args, { cwd: staged.copyDir, input: prompt, env: judgeEnv, timeoutMs: limit, cleanup, outputLimit: OUTPUT_LIMIT });
     if (existsSync(staged.lastMsgFile)) {
       try {
         lastMsg = readFileSync(staged.lastMsgFile, 'utf8');
