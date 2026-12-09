@@ -589,6 +589,7 @@ export function look(root) {
   const from = started >= 0 ? records[started].t : '';
   // This work's records: what was looked at and told since it began.
   const ours = view.open ? records.slice(started) : [];
+  const hasAgainAfter = (key, t) => ours.some((record) => record.type === 'again' && record.key === key && record.t > t);
   view.lines = life.lines.map((line) => {
     const files = line.globs ? filesOf(root, line.globs, memo) : workFiles(root, life, [], memo);
     const hash = hashOf(root, files, memo);
@@ -600,7 +601,8 @@ export function look(root) {
     const { looks, since } = line.kind === 'judge' ? failedVersions(records, line.key, mine) : { looks: 0, since: null };
     const chain = line.kind === 'check' ? failChain(ours, { key: line.key, hash }) : { fails: 0, base: hash };
     const stall = chain.fails >= STALL_FAILS ? { fails: chain.fails } : null;
-    return { ...line, files, hash, base: chain.base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall };
+    const waived = line.kind === 'judge' && state === 'stale' && last?.by === 'owner' && last.result === 'pass' && last.t >= from && !hasAgainAfter(line.key, last.t);
+    return { ...line, files, hash, base: chain.base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall, waived };
   });
 
   // What the owner entrusted in this work: judged from their words and the work itself.
@@ -612,6 +614,8 @@ export function look(root) {
   const askedMine = view.open ? records.slice(started).filter((record) => record.type === 'result' && record.key === ASKED.key) : [];
   const askedValid = standing(askedMine, askedHash, from);
   const askedLooks = failedVersions(records, ASKED.key, askedMine);
+  const askedState = askedValid ? askedValid.result : lastAsked ? 'stale' : 'unseen';
+  const askedWaived = askedState === 'stale' && lastAsked?.by === 'owner' && lastAsked.result === 'pass' && lastAsked.t >= from && !hasAgainAfter(ASKED.key, lastAsked.t);
   view.asked = {
     ...ASKED,
     force: 'must',
@@ -624,10 +628,11 @@ export function look(root) {
     filesHash: askedFilesHash,
     last: lastAsked,
     valid: askedValid,
-    state: askedValid ? askedValid.result : lastAsked ? 'stale' : 'unseen',
+    state: askedState,
     looks: askedLooks.looks,
     capped: askedValid?.result !== 'pass' && askedLooks.looks >= LOOKS,
     heldSince: askedLooks.since,
+    waived: askedWaived,
   };
 
   // The blocking lines the owner last confirmed, against the ones in the file now.
@@ -883,8 +888,9 @@ export function renderLeft(view) {
         const found = foundCount(line);
         if (found) out.push(`    ${found} (\`sz status\` 가 하나씩 보여 준다)`);
         if (line.stall) out.push(`    ${stallWords(line)}`);
-        if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : line.key === ASKED.key ? WHOLE : HOW[line.kind]}`);
+        if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : line.waived ? `이전 버전에서 주인이 넘긴 줄이다. \`sz judge ${line.id}\` 로 다시 보거나, 주인이 지금 버전을 보고 친 말이 있은 뒤에 \`sz answer yes ${line.id}\` 로 다시 넘긴다` : line.key === ASKED.key ? WHOLE : HOW[line.kind]}`);
         else if (who === OWNER) out.push(`    ${line.capped ? heldWords(line) : HOW.ask}`);
+        else if (who === CANNOT && line.kind === 'judge') out.push(`    판정자가 확인하지 못했다. 환경을 고쳐 \`sz judge ${line.id}\` 로 다시 보거나, 주인이 직접 확인하고 친 말이 있은 뒤에 \`sz answer yes ${line.id}\` 로 넘긴다`);
         else if (who === LATER) out.push(`    ${LAST_LOOK}`);
       }
     }

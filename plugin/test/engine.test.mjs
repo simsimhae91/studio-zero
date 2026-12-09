@@ -1663,3 +1663,116 @@ test('a non-empty agent transcript with no parseable assistant rows triggers a c
     p.done();
   }
 });
+
+test('a judge line that returned cannot can be let through by the owner after checking it directly', () => {
+  const p = project(ONE);
+  try {
+    p.owner('만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('out/a.txt', 'v1');
+    p.judge(m1(p, 'cannot', { why: '외부 앱이 없어 직접 열지 못했다', findings: [{ weight: 'noted', where: 'out/a.txt', what: '참고 사항' }] }));
+    assert.equal(p.line('make.m1').state, 'cannot');
+    assert.equal(p.view().blocking.find((line) => line.id === 'make.m1').who, 'cannot');
+    assert.match(p.sz('gate').out, /판정자가 확인하지 못했다[\s\S]*`sz answer yes make\.m1`/);
+
+    // Owner words typed before the cannot verdict are refused.
+    const tooOld = p.sz('answer', 'yes', 'make.m1');
+    assert.equal(tooOld.code, 2);
+    assert.match(tooOld.out, /마지막 판정보다 앞이다/);
+
+    // Once files change, stale-after-cannot must be judged again rather than waived directly.
+    p.write('out/a.txt', 'v2');
+    p.owner('직접 열어 확인했습니다');
+    const staleCannot = p.sz('answer', 'yes', 'make.m1');
+    assert.equal(staleCannot.code, 2);
+    assert.match(staleCannot.out, /판정자가 보는 줄이다/);
+
+    // Judge returns cannot on v2, owner confirms after it, and work closes once asked passes.
+    p.judge(m1(p, 'cannot', { why: '외부 앱 없음', findings: [{ weight: 'noted', where: 'out/a.txt', what: '참고 사항' }] }), { agent_id: 'j2' });
+    p.judge({ sz: 'verdict', ...present(p.view()) }, { agent_id: 'asked1' });
+    assert.equal(p.view().status, 'stopped');
+    p.owner('v2를 직접 열어 확인했고 이상 없습니다');
+    const ok = p.sz('answer', 'yes', 'make.m1');
+    assert.equal(ok.code, 0, ok.out);
+    assert.equal(p.line('make.m1').state, 'pass');
+    assert.match(ok.out, /주인이 넘김 · make\.m1/);
+    const row = p.ledger().filter((record) => record.type === 'result' && record.id === 'make.m1').at(-1);
+    assert.deepEqual([row.by, row.result, row.findings.length], ['owner', 'pass', 1]);
+  } finally {
+    p.done();
+  }
+});
+
+test('a judge line already let through by the owner in this work can be reconfirmed after file changes without five more fails', () => {
+  const p = project(ONE);
+  try {
+    p.owner('만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    fiveLooks(p, 1);
+    p.owner('이대로 넘깁니다');
+    assert.equal(p.sz('answer', 'yes', 'make.m1').code, 0);
+    assert.equal(p.line('make.m1').state, 'pass');
+    assert.equal(p.line('make.m1').looks, 0);
+
+    // An unrelated file change makes the waived line stale, with looks === 0.
+    p.write('out/a.txt', 'v6-unrelated');
+    assert.equal(p.line('make.m1').state, 'stale');
+    assert.equal(p.line('make.m1').capped, false);
+    assert.equal(p.line('make.m1').waived, true);
+    assert.match(p.sz('gate').out, /이전 버전에서 주인이 넘긴 줄이다[\s\S]*`sz answer yes make\.m1`/);
+
+    // Must still refuse stale owner words typed before the file edit.
+    const beforeEdit = p.sz('answer', 'yes', 'make.m1');
+    assert.equal(beforeEdit.code, 2);
+    assert.match(beforeEdit.out, /out\/a\.txt 이 바뀌었다/);
+
+    // Fresh owner words after the edit reconfirm it directly.
+    p.owner('바뀐 내용 확인했고 다시 넘깁니다');
+    const reconfirmed = p.sz('answer', 'yes', 'make.m1');
+    assert.equal(reconfirmed.code, 0, reconfirmed.out);
+    assert.equal(p.line('make.m1').state, 'pass');
+    assert.match(reconfirmed.out, /주인이 넘김 · make\.m1/);
+
+    // Saying no clears the waived shortcut so a fresh judge look is required.
+    p.write('out/a.txt', 'v7');
+    assert.equal(p.line('make.m1').waived, true);
+    p.owner('이번에는 다시 판정해 주세요');
+    assert.equal(p.sz('answer', 'no', 'make.m1').code, 0);
+    assert.equal(p.line('make.m1').waived, false);
+    p.owner('그래도 넘깁니다');
+    assert.equal(p.sz('answer', 'yes', 'make.m1').code, 2);
+
+    // A waiver from a previous work does not carry over as a waived shortcut into a new work.
+    p.owner('이대로 닫습니다');
+    p.judge(m1(p, 'pass', { findings: [] }), { agent_id: 'j-pass' });
+    p.judge({ sz: 'verdict', ...present(p.view()) }, { agent_id: 'asked-done' });
+    p.stop();
+    assert.equal(p.view().status, 'closed');
+  } finally {
+    p.done();
+  }
+});
+
+test('a waiver from an earlier work does not grant a waived shortcut in a new work', () => {
+  const p = project(ONE);
+  try {
+    p.owner('첫 일');
+    p.sz('start', 'shelf/thing.md');
+    fiveLooks(p, 1);
+    p.owner('이대로 넘깁니다');
+    assert.equal(p.sz('answer', 'yes', 'make.m1').code, 0);
+    p.judge({ sz: 'verdict', ...present(p.view()) }, { agent_id: 'asked1' });
+    p.stop();
+    assert.equal(p.view().status, 'closed');
+
+    p.owner('둘째 일');
+    p.sz('start', 'shelf/thing.md');
+    p.write('out/a.txt', 'v-next-work');
+    assert.equal(p.line('make.m1').state, 'stale');
+    assert.equal(p.line('make.m1').waived, false);
+    p.owner('넘깁니다');
+    assert.equal(p.sz('answer', 'yes', 'make.m1').code, 2);
+  } finally {
+    p.done();
+  }
+});

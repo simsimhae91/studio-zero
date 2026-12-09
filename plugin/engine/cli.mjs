@@ -151,9 +151,10 @@ function answer(word, ids) {
   if (!view.open) refuse('진행 중인 일이 없다.');
   const said = view.words.at(-1);
   if (!said) refuse('주인이 이번 일에 친 말이 장부에 없다. 주인이 직접 답한 뒤에 다시 부른다.');
-  // A judge line that has been looked at as often as a line is looked at waits for the owner like a line that asks
-  // them: yes lets it through as it is, no has it looked at again.
-  const held = [...view.lines, view.asked].filter((line) => line.kind === 'judge' && line.capped);
+  // A judge line waits for the owner when it has had its looks or when a judge could not check it; a line the owner
+  // already let through in this work can also be named directly to reconfirm after a file change.
+  const canAnswerJudge = (line) => line.kind === 'judge' && (line.capped || line.state === 'cannot' || line.waived);
+  const held = [...view.lines, view.asked].filter((line) => line.kind === 'judge' && (line.capped || line.state === 'cannot'));
   const waiting = [...view.lines.filter((line) => line.kind === 'ask' && line.state !== 'pass' && line.files.length > 0), ...held, ...(view.mustChange ? [{ ...MUSTS }] : [])];
   let targets;
   if (ids.length === 0) {
@@ -164,7 +165,7 @@ function answer(word, ids) {
     targets = ids.map((id) => {
       if (id === MUSTS.id) return view.mustChange ? { ...MUSTS } : refuse('필수 목록은 주인이 확인한 것과 같다.');
       const line = (id === ASKED.id ? view.asked : view.lines.find((one) => one.id === id)) ?? refuse(`그런 줄이 없다: ${id}`);
-      if (line.kind === 'judge' && !line.capped) refuse(`${id} 는 판정자가 보는 줄이다. 주인이 답하는 것은 서로 다른 버전 ${LOOKS}개를 잇달아 보고도 통과하지 못한 줄뿐이다 (지금 ${line.looks}개).`);
+      if (line.kind === 'judge' && !canAnswerJudge(line)) refuse(`${id} 는 판정자가 보는 줄이다. 주인이 답하는 것은 서로 다른 버전 ${LOOKS}개를 잇달아 보고도 통과하지 못한 줄, 판정자가 확인하지 못한 줄, 또는 이번 일에서 주인이 이미 넘겼던 줄뿐이다 (지금 ${line.looks}개).`);
       if (line.kind !== 'ask' && line.kind !== 'judge') refuse(`${id} 는 주인에게 묻는 줄이 아니다 (${line.kind}).`);
       return line;
     });
@@ -175,13 +176,14 @@ function answer(word, ids) {
   const rows = targets.map((line) => {
     if (line.key === MUSTS.key) return word === 'yes' ? { type: 'musts', baseline: view.baseline, ...owner } : null;
     // The owner's word on a line that has had its looks is a word about what the last look found: typed after it.
-    if (line.kind === 'judge' && line.last && Date.parse(line.last.t) > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 것은 이 줄의 마지막 판정보다 앞이다. 그 판정이 찾은 것을 주인에게 보여 주고 답을 받는다.`);
+    if (line.kind === 'judge' && line.last?.by === 'judge' && Date.parse(line.last.t) > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 것은 이 줄의 마지막 판정보다 앞이다. 그 판정이 찾은 것을 주인에게 보여 주고 답을 받는다.`);
     // Keep looking: the count starts again from here.
     if (line.kind === 'judge' && word === 'no') return { type: 'again', key: line.key, id: line.id, ...owner };
     if (line.files.length === 0) refuse(`${line.id}: 주인이 볼 것이 아직 없다 (${(line.globs ?? []).join(', ')}).`);
     // A yes is a yes to what was there when it was said.
     const changed = newestChange(root, line.files);
     if (changed.at > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 뒤에 ${changed.file} 이 바뀌었다. 지금 버전을 본 주인의 말이 없다. 주인에게 지금 것을 보여 주고 답을 받는다.`);
+    if (line.kind === 'judge' && line.last?.by === 'owner' && Date.parse(line.last.t) > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 것은 이전에 넘겼을 때보다 앞이다. 바뀐 지금 버전을 주인에게 보여 주고 답을 받는다.`);
     if (line.kind === 'ask') return { type: 'result', key: line.key, id: line.id, kind: 'ask', result: word === 'yes' ? 'pass' : 'fail', hash: line.hash, by: 'owner', ...owner };
     // Let through as it is, in the owner's words. What the last look found stays on the record with it.
     const found = (line.valid ?? line.last)?.findings;
@@ -239,7 +241,7 @@ else {
   status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
   gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
   judge [<id> …]       임시 사본에서 독립 판정자(codex)를 돌려 결과를 장부에 적는다 (--model, --effort)
-  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다. 판정자가 여러 번 보고도 통과하지 못해 주인을 기다리는 judge 줄에는 yes 가 이대로 넘김, no 가 더 봄이다
+  answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다. 여러 번 보고도 통과하지 못했거나 확인하지 못했거나 이전에 주인이 넘긴 judge 줄에는 yes 가 넘김, no 가 더 봄이다
   heard <세션 기록…>   sz 를 시작하기 전에 주인이 이 폴더에서 친 말을 Claude Code 의 세션 기록(.jsonl)에서 장부로 가져온다`);
   if (command && command !== 'help' && command !== '--help') process.exit(2);
 }
