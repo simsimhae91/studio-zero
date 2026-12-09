@@ -311,6 +311,11 @@ test('auth refusal, sandbox EPERM, bad flags, non-judge line, and capped line st
     const cappedRun = await p.szJudge(codexOk.bin, ['make.m2']);
     assert.equal(cappedRun.code, 2, cappedRun.text);
     assert.match(cappedRun.err, /판정자를 부르지 않았다/);
+    // Named none, and every judge line open to the session waits for the owner: no judge either.
+    const unnamed = await p.szJudge(codexOk.bin, []);
+    assert.equal(unnamed.code, 2, unnamed.text);
+    assert.match(unnamed.err, /sz judge: 판정자를 부르지 않았다\.\n {2}make\.m2: 서로 다른 버전 5개를 잇달아 봤고/);
+    assert.equal(codexOk.calls().length, 1, 'still only the login check from before');
   } finally {
     p.done();
   }

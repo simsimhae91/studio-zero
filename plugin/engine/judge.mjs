@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { ASKED, LATER, findRoot, heldWords, look, renderDone, renderLeft, renderStatus, append } from './core.mjs';
+import { ASKED, findRoot, judgeTargets, look, renderDone, renderLeft, renderStatus, append } from './core.mjs';
 import { readVerdict, recordVerdict } from './verdict.mjs';
 import { CODEX_FORCED, CODEX_LOGIN_RE, codexBin, codexHome, codexLogin, codexWords, parseCodexEvents, probeWrite, runCodex, withoutKeys } from '../tools/codex.mjs';
 
@@ -154,40 +154,27 @@ export async function judge(argv, env = process.env) {
     return 1;
   }
 
-  let targets;
-  if (ask.ids.length > 0) {
-    const resolved = [];
-    for (const id of ask.ids) {
-      const line = id === ASKED.id ? view.asked : view.lines.find((one) => one.id === id);
-      if (!line) {
-        warn(`그런 줄이 없다: ${id}`);
-        return 2;
-      }
-      if (line.kind !== 'judge') {
-        warn(`judge 는 judge 줄만 본다: ${line.id}(${line.kind})`);
-        return 2;
-      }
-      resolved.push(line);
-    }
-    const held = resolved.filter((line) => line.capped);
-    if (held.length > 0) {
-      const free = resolved.filter((line) => !line.capped).map((line) => line.id);
-      warn(`sz judge: 판정자를 부르지 않았다.\n${held.map((line) => `  ${line.id}: ${heldWords(line)}`).join('\n')}${free.length > 0 ? `\n다른 줄은 그 id 만 주어 다시 부른다: ${free.join(', ')}` : ''}`);
+  const named = [];
+  for (const id of ask.ids) {
+    const line = id === ASKED.id ? view.asked : view.lines.find((one) => one.id === id);
+    if (!line) {
+      warn(`그런 줄이 없다: ${id}`);
       return 2;
     }
-    targets = resolved;
-  } else {
-    const open = view.blocking.filter((line) => line.kind === 'judge' && line.who !== LATER);
-    const held = open.filter((line) => line.capped);
-    if (open.length > 0 && held.length === open.length) {
-      warn(`sz judge: 판정자를 부르지 않았다.\n${held.map((line) => `  ${line.id}: ${heldWords(line)}`).join('\n')}`);
+    if (line.kind !== 'judge') {
+      warn(`judge 는 judge 줄만 본다: ${line.id}(${line.kind})`);
       return 2;
     }
-    targets = open.filter((line) => !line.capped);
-    if (targets.length === 0) {
-      say('판정을 기다리는 judge 줄이 없다.');
-      return 0;
-    }
+    named.push(line);
+  }
+  const { targets, refusal } = judgeTargets(view, named);
+  if (refusal) {
+    warn(`sz judge: ${refusal}`);
+    return 2;
+  }
+  if (targets.length === 0) {
+    say('판정을 기다리는 judge 줄이 없다.');
+    return 0;
   }
 
   const bin = codexBin(env);

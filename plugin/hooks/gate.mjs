@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, append, findRoot, heardFile, heardOf, circlingWords, heldWords, look, openWork, placeIn, renderLeft, renderStatus } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, append, findRoot, heardFile, heardOf, circlingWords, judgeTargets, look, openWork, placeIn, renderLeft, renderStatus } from '../engine/core.mjs';
 import { VERDICT_SHAPE, readVerdict, recordVerdict } from '../engine/verdict.mjs';
 
 export { readVerdict };
@@ -110,15 +110,9 @@ function launch(call) {
     line.key === ASKED.key
       ? /`asked`|\basked(?=\s*[가-힣(])|\basked\s+line\b|\b(line|id)\s+asked\b/i.test(prompt)
       : new RegExp(`(^|[^\\w.])${line.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w|\\.\\w)`).test(prompt);
-  const named = [...view.lines, view.asked].filter((line) => line.kind === 'judge' && names(line));
-  // Named: any of them that waits for the owner stops the launch, and the rest are to be named again without it.
-  // Named none: the judge takes what is the session's to have looked at now, and is stopped only when all of that
-  // waits for the owner.
-  const open = named.length > 0 ? named : view.blocking.filter((line) => line.kind === 'judge' && line.who !== LATER);
-  const held = open.filter((line) => line.capped);
-  if (held.length === 0 || (named.length === 0 && held.length < open.length)) return;
-  const free = open.filter((line) => !line.capped).map((line) => line.id);
-  process.stderr.write(`sz: 판정자를 부르지 않았다.\n${held.map((line) => `  ${line.id}: ${heldWords(line)}`).join('\n')}${free.length > 0 ? `\n다른 줄은 그 id 만 주어 다시 부른다: ${free.join(', ')}` : ''}\n`);
+  const { refusal } = judgeTargets(view, [...view.lines, view.asked].filter((line) => line.kind === 'judge' && names(line)));
+  if (!refusal) return;
+  process.stderr.write(`sz: ${refusal}\n`);
   process.exit(2);
 }
 

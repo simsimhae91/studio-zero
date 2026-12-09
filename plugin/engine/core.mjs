@@ -756,6 +756,21 @@ const foundCount = (line) => {
 /** Said under a judge line that has been looked at as often as a line is looked at without the owner. */
 const heldWords = (line) => `서로 다른 버전 ${line.looks}개를 잇달아 봤고 모두 통과하지 못했다. 판정자를 더 부르지 않는다. 마지막 판정이 찾은 것을 주인에게 그대로 보여 주고 묻는다. 주인이 친 말이 있은 뒤에 붙인다: 더 보라고 했으면 \`sz answer no ${line.id}\`, 이대로 넘기라고 했으면 \`sz answer yes ${line.id}\``;
 
+/**
+ * Which judge lines a judge may be sent to now, for `sz judge` and for the hook before a judge is started. A line that
+ * has had its looks waits for the owner: named among others, it stops the call, and the rest are to be named again
+ * without it. Named none, a judge takes what is the session's to have looked at now, and is stopped only when all of
+ * that waits for the owner.
+ */
+export function judgeTargets(view, named) {
+  const open = named.length > 0 ? named : view.blocking.filter((line) => line.kind === 'judge' && line.who !== LATER);
+  const held = open.filter((line) => line.capped);
+  const free = open.filter((line) => !line.capped);
+  if (held.length === 0 || (named.length === 0 && free.length > 0)) return { targets: free, refusal: null };
+  const again = free.length > 0 ? `\n다른 줄은 그 id 만 주어 다시 부른다: ${free.map((line) => line.id).join(', ')}` : '';
+  return { targets: [], refusal: `판정자를 부르지 않았다.\n${held.map((line) => `  ${line.id}: ${heldWords(line)}`).join('\n')}${again}` };
+}
+
 /** What made a record: the command and the end of its output, the judge's reason, or the owner's own words. */
 function because(record) {
   if (!record) return '';
@@ -901,4 +916,4 @@ export function renderDone(view) {
   return out.join('\n');
 }
 
-export { DO, OWNER, LATER, heldWords, newestChange, sha };
+export { DO, OWNER, LATER, newestChange, sha };
