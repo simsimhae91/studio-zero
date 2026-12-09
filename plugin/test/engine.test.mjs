@@ -135,7 +135,7 @@ test('a line the format has no place for is refused with its line number', () =>
 
 test('files: a folder stands for what is in it, and the ledger, .git and node_modules are never part of the work', () => {
   const p = project();
-  for (const path of ['src/a.js', 'src/deep/b.js', 'src/node_modules/x/index.js', '.git/config', '.sz/ledger.jsonl', '.sz/brief.md', 'README.md']) p.write(path, path);
+  for (const path of ['src/a.js', 'src/deep/b.js', 'src/node_modules/x/index.js', '.git/config', '.DS_Store', '.sz/ledger.jsonl', '.sz/brief.md', '.sz/spike/.DS_Store', 'README.md']) p.write(path, path);
   assert.deepEqual(filesOf(p.root, ['src']), ['src/a.js', 'src/deep/b.js']);
   assert.deepEqual(filesOf(p.root, ['src/**']), ['src/a.js', 'src/deep/b.js']);
   assert.deepEqual(filesOf(p.root, ['.sz/brief.md']), ['.sz/brief.md']);

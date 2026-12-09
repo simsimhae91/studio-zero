@@ -160,7 +160,7 @@ export function baselineOf(life) {
 // Files and their hashes
 
 const LEDGER = join('.sz', 'ledger.jsonl');
-const NEVER = new Set(['.git', 'node_modules']);
+const NEVER = new Set(['.git', 'node_modules', '.DS_Store']);
 
 // What a project keeps out of its own history (what its tools build, what it installs, what stays on one machine) is
 // not the work. The project's own list says which that is; a folder git does not know has no such list.

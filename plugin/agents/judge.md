@@ -17,7 +17,7 @@ Run `sz status` in the project folder. It shows the lines that wait for a judge 
 - `blocks`: a later stage would have to make again something it had already made, or the person who pays would get something wrong.
 - `noted`: whoever makes what comes next can settle it while making, with nothing to make again, and the person who pays gets nothing wrong.
 
-The weight is what leaving it would cost, not how much of the sentence it touches. When you cannot tell which it is, it blocks.
+The weight is what leaving it would cost, not how much of the sentence it touches. Pathological inputs, boundary tie-breakers, and implementation details that the builder can settle without redoing prior work are `noted`, not `blocks`. When you cannot tell which it is, it blocks.
 
 - `pass`: you looked at all the line covers and nothing you found blocks. What is noted stays on the record with the pass and is handed on.
 - `fail`: at least one thing you found blocks. Something that holds only some of the time is false.
