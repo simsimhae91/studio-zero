@@ -11,8 +11,8 @@
 // words the owner typed, as the hook kept them.
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { appendFileSync, closeSync, existsSync, globSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -347,6 +347,116 @@ export function heardFile(session) {
 
 // How many of a session's messages are kept for a work that has not started yet.
 export const HEARD_KEPT = 20;
+// How much of a session transcript tail is read, and how much of the preceding assistant turn is kept as reference.
+const CONTEXT_TAIL_BYTES = 512 * 1024;
+export const CONTEXT_MAX_CHARS = 6000;
+
+export const validContext = (ctx) => (ctx && ctx.by === 'assistant' && typeof ctx.text === 'string' && ctx.text.trim() !== '' ? ctx : null);
+
+const runDir = (env = process.env) => (env.SZ_RUN_DIR ? resolve(env.SZ_RUN_DIR) : join(homedir(), '.studio-zero', 'running'));
+const projectRunDir = (root, env = process.env) => join(runDir(env), sha(real(root)).slice(0, 12));
+
+/**
+ * Records an in-flight `sz judge` process outside the project tree so Stop knows which lines are already being
+ * judged without touching any project files or hashes. Fails open if the marker cannot be written.
+ */
+export function startJudgeMarker(root, targets, timeoutMs, env = process.env) {
+  const realRoot = real(root);
+  const dir = projectRunDir(realRoot, env);
+  const nonce = randomBytes(4).toString('hex');
+  const tmp = join(dir, `.${process.pid}-${nonce}.tmp`);
+  const file = join(dir, `${process.pid}-${nonce}.json`);
+  const payload = {
+    pid: process.pid,
+    root: realRoot,
+    startedAt: new Date().toISOString(),
+    timeoutMs: Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : 900_000,
+    targets: targets.map((line) => ({ key: line.key, id: line.id, at: line.key === ASKED.key ? line.at : line.hash })),
+  };
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    for (const path of [file, tmp]) {
+      try {
+        unlinkSync(path);
+      } catch {
+        // gone already
+      }
+    }
+  };
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(tmp, `${JSON.stringify(payload)}\n`);
+    renameSync(tmp, file);
+  } catch {
+    remove();
+    return { file: null, remove: () => {} };
+  }
+  return { file, remove };
+}
+
+function isJudgeAlive(entry, realRoot) {
+  if (!entry || !Number.isInteger(entry.pid) || entry.pid <= 0 || entry.root !== realRoot || !Array.isArray(entry.targets)) return false;
+  const started = Date.parse(entry.startedAt);
+  const limit = (Number.isInteger(entry.timeoutMs) && entry.timeoutMs > 0 ? entry.timeoutMs : 900_000) + 60_000;
+  if (Number.isNaN(started) || Date.now() - started > limit) return false;
+  try {
+    process.kill(entry.pid, 0);
+  } catch {
+    // ESRCH (gone) or EPERM (owned by another user, so not our judge)
+    return false;
+  }
+  try {
+    const out = execFileSync('ps', ['-o', 'stat=,command=', '-p', String(entry.pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (out === '') return false;
+    const match = /^(\S+)\s+([\s\S]+)$/.exec(out);
+    if (!match) return false;
+    const [, stat, cmd] = match;
+    if (stat.startsWith('Z')) return false;
+    if (!/\bsz\b.*\bjudge\b|\bcli\.mjs\b.*\bjudge\b/i.test(cmd)) return false;
+  } catch (err) {
+    if (typeof err?.status === 'number' && err.status !== 0) return false;
+  }
+  return true;
+}
+
+/** Live judge targets currently running for `root`; dead or expired marker files are removed on sight. */
+export function activeJudges(root, env = process.env) {
+  const realRoot = real(root);
+  const dir = projectRunDir(realRoot, env);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const live = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const file = join(dir, name);
+    let entry = null;
+    try {
+      entry = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      entry = null;
+    }
+    if (!isJudgeAlive(entry, realRoot)) {
+      try {
+        unlinkSync(file);
+      } catch {
+        // best-effort prune
+      }
+      continue;
+    }
+    for (const target of entry.targets) {
+      if (target && typeof target.key === 'string' && typeof target.at === 'string') {
+        live.push({ key: target.key, id: String(target.id ?? ''), at: target.at, pid: entry.pid, startedAt: entry.startedAt });
+      }
+    }
+  }
+  return live;
+}
 
 /** A session's kept messages, oldest first. A file an older engine wrote holds one message, not a list. */
 export function heardOf(file) {
@@ -463,6 +573,94 @@ export function typedIn(log, root) {
   return { typed, elsewhere, byProgram };
 }
 
+function humanPromptText(record) {
+  if (record?.isSidechain) return null;
+  const raw = typedText(record);
+  if (raw === null) return null;
+  const command = raw.match(/<command-name>(\/[^<\s]+)<\/command-name>/);
+  if (command) {
+    const after = raw.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1]?.trim() ?? '';
+    return after === '' ? null : `${command[1]} ${after}`;
+  }
+  if (NOT_THE_OWNER.test(raw) || /^\s*Stop hook feedback:/i.test(raw)) return null;
+  return raw.trim() === '' ? null : raw;
+}
+
+function assistantTextsOf(record) {
+  if (record?.isSidechain || record?.message?.role !== 'assistant') return [];
+  const content = record.message.content;
+  if (typeof content === 'string') return content.trim() === '' ? [] : [content.trim()];
+  if (!Array.isArray(content)) return [];
+  return content.filter((part) => part?.type === 'text' && typeof part.text === 'string' && part.text.trim() !== '').map((part) => part.text.trim());
+}
+
+/**
+ * Reads the tail of a Claude Code session transcript and collects the assistant text shown since the previous
+ * human prompt, capped to the last `CONTEXT_MAX_CHARS` characters. Always fails open and returns null on error.
+ */
+export function lastAssistantContext(transcriptPath, currentPrompt = '') {
+  if (typeof transcriptPath !== 'string' || transcriptPath.trim() === '') return null;
+  let raw = '';
+  let fd = null;
+  try {
+    const size = statSync(transcriptPath).size;
+    if (size <= 0) return null;
+    const offset = Math.max(0, size - CONTEXT_TAIL_BYTES);
+    const length = size - offset;
+    const buf = Buffer.allocUnsafe(length);
+    fd = openSync(transcriptPath, 'r');
+    const readBytes = readSync(fd, buf, 0, length, offset);
+    raw = buf.subarray(0, readBytes).toString('utf8');
+    if (offset > 0) {
+      const nl = raw.indexOf('\n');
+      if (nl === -1) return null;
+      raw = raw.slice(nl + 1);
+    }
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const rows = raw.split('\n');
+  const trimmedCurrent = String(currentPrompt ?? '').trim();
+  const chunks = [];
+  let skippedCurrent = false;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i].trim();
+    if (row === '') continue;
+    let record;
+    try {
+      record = JSON.parse(row);
+    } catch {
+      continue;
+    }
+    if (record?.type === 'system' && record?.subtype === 'compact_boundary') break;
+    const human = humanPromptText(record);
+    if (human !== null) {
+      if (chunks.length === 0 && !skippedCurrent && trimmedCurrent !== '' && human.trim() === trimmedCurrent) {
+        skippedCurrent = true;
+        continue;
+      }
+      break;
+    }
+    const texts = assistantTextsOf(record);
+    for (let j = texts.length - 1; j >= 0; j -= 1) {
+      if (chunks.at(-1) !== texts[j]) chunks.push(texts[j]);
+    }
+  }
+  if (chunks.length === 0) return null;
+  const joined = chunks.reverse().join('\n\n').trim();
+  if (joined === '') return null;
+  if (joined.length <= CONTEXT_MAX_CHARS) return { by: 'assistant', text: joined };
+  return { by: 'assistant', text: joined.slice(-CONTEXT_MAX_CHARS), truncated: true, totalLength: joined.length };
+}
+
 
 // ---------------------------------------------------------------------------------------------------------------
 // Where the work is
@@ -541,6 +739,24 @@ export function failedVersions(records, key, mine) {
     }
   }
   return { looks: seen.size, since, reached };
+}
+
+export function stopFingerprint(mine, held) {
+  return {
+    sig: sha([...mine.map((line) => `${line.key}:${line.state}${line.stall ? ':stall' : ''}`), ...held.map((line) => `${line.key}:looks`)].sort().join('\n')).slice(0, 12),
+    at: sha(mine.map((line) => `${line.key}@${line.key === ASKED.key ? line.filesHash : line.base ?? line.hash ?? ''}`).sort().join('\n')).slice(0, 12),
+  };
+}
+
+export function circlingFor(ours, sig) {
+  const tells = ours.filter((record) => record.type === 'told');
+  let same = 0;
+  while (same < tells.length && tells.at(-1 - same).sig === sig) same += 1;
+  if (same >= STALL_TELLS) {
+    const first = tells.at(-same).t;
+    if (!ours.some((record) => record.type === 'result' && record.result === 'pass' && record.t >= first)) return { tells: same };
+  }
+  return null;
 }
 
 /**
@@ -653,6 +869,15 @@ export function look(root) {
     // owner is not held for it. A line nobody had the means to look at does not make it wait: the work is as whole
     // as it can be made here. A look of this version that found something missing is the session's to mend.
     const more = view.lines.some((line) => line.blocks && line.state !== 'pass' && line.state !== 'cannot') || view.mustChange !== null || life.errors.length > 0;
+    // While an earlier touched stage still has an open blocking line, later stages still block completion (`blocks: true`)
+    // but wait as `later` instead of pulling the session ahead before the earlier stage passes. Untouched earlier stages
+    // do not block, so skipping stages stays free.
+    const stageIndex = new Map(life.stages.map((stage, idx) => [stage.id, idx]));
+    const earliestOpenStage = view.lines.reduce((min, line) => {
+      if (!line.blocks || line.stage == null || line.state === 'pass' || line.state === 'cannot') return min;
+      const idx = stageIndex.get(line.stage);
+      return idx < min ? idx : min;
+    }, Infinity);
     for (const line of [...view.lines, view.asked]) {
       if (!line.blocks || line.state === 'pass') continue;
       let who = DO;
@@ -662,6 +887,7 @@ export function look(root) {
       // Looked at as often as a line is looked at without the owner: whether to go on looking is theirs to say.
       else if (line.capped) who = OWNER;
       else if (line.kind === 'ask' && line.state !== 'fail' && line.files.length > 0) who = OWNER;
+      else if (line.stage != null && line.state !== 'fail' && stageIndex.get(line.stage) > earliestOpenStage) who = LATER;
       view.blocking.push({ ...line, who });
     }
     if (view.mustChange) view.blocking.push({ ...MUSTS, state: 'changed', who: OWNER, files: [], blocks: true });
@@ -683,17 +909,11 @@ export function look(root) {
   // A line that has reached its looks is said once too: the session has to put it to the owner.
   const held = view.blocking.filter((line) => line.capped && line.who === OWNER);
   // A line running in place is a new thing to say: once, and again when it has stopped and started again.
-  view.sig = sha([...mine.map((line) => `${line.key}:${line.state}${line.stall ? ':stall' : ''}`), ...held.map((line) => `${line.key}:looks`)].sort().join('\n')).slice(0, 12);
-  view.at = sha(mine.map((line) => `${line.key}@${line.key === ASKED.key ? line.filesHash : line.base ?? line.hash ?? ''}`).sort().join('\n')).slice(0, 12);
+  const { sig, at } = stopFingerprint(mine, held);
+  view.sig = sig;
+  view.at = at;
   // The same list told again and again over changing work, with nothing passing between: shown, never part of the list.
-  view.circling = null;
-  const tells = ours.filter((record) => record.type === 'told');
-  let same = 0;
-  while (same < tells.length && tells.at(-1 - same).sig === view.sig) same += 1;
-  if (same >= STALL_TELLS) {
-    const first = tells.at(-same).t;
-    if (!ours.some((record) => record.type === 'result' && record.result === 'pass' && record.t >= first)) view.circling = { tells: same };
-  }
+  view.circling = circlingFor(ours, view.sig);
   return view;
 }
 
@@ -726,6 +946,13 @@ const shown = (said) =>
   said.text.length <= LONG
     ? JSON.stringify(said.text)
     : `${JSON.stringify(`${said.text.slice(0, LONG)}…`)} (${said.text.length}자 가운데 앞 ${LONG}자. 전체는 .sz/ledger.jsonl 에서 heardAt 이 ${said.heardAt ?? said.t} 인 said 줄의 text)`;
+
+const contextNote = (said) => {
+  const ctx = validContext(said.context);
+  if (!ctx) return '';
+  const len = ctx.truncated && Number.isInteger(ctx.totalLength) ? `${ctx.totalLength}자 가운데 뒤 ${ctx.text.length}자` : `${ctx.text.length}자`;
+  return `  (직전 세션 발화 ${len}: .sz/ledger.jsonl heardAt ${said.heardAt ?? said.t} 의 context — 주인의 말 아님)`;
+};
 
 function stateWords(line) {
   if (line.state === 'stale') return `${STATE.stale}(그때 ${STATE[line.last.result]})`;
@@ -820,7 +1047,7 @@ export function renderStatus(view) {
   if (blocking.length === 0 && !view.mustChange) out.push('  (없음)');
   for (const line of blocking) {
     out.push(`  ${lineRow(line)}`, ...foundRows(line, '    '));
-    if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${LAST_LOOK}`);
+    if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${laterWords(line)}`);
     if (view.blocking.some((left) => left.key === line.key && left.capped && left.who === OWNER)) out.push(`    ${heldWords(line)}`);
     if (line.stall) out.push(`    ${stallWords(line)}`);
     const note = ignoredNote(line);
@@ -852,7 +1079,7 @@ export function renderStatus(view) {
   if (view.open) {
     out.push('', '주인이 이번 일에 한 말 (친 그대로. 훅이 받아 적었고, "기록에서"는 sz 를 시작하기 전 세션의 기록에서 가져온 것)');
     if (view.words.length === 0) out.push('  (없음)');
-    for (const said of view.words) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${shown(said)}`);
+    for (const said of view.words) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${shown(said)}${contextNote(said)}`);
     const items = view.asked.last?.items;
     if (Array.isArray(items) && items.length > 0) {
       out.push('', `맡긴 일에 대한 마지막 판정 (${stateWords(view.asked)})`);
@@ -865,6 +1092,8 @@ export function renderStatus(view) {
 const stallWords = (line) => `정체: ${line.id} — 같은 버전으로 같은 명령이 ${line.stall.fails}번 실패했다. 명령이나 검사 대상을 바꾸거나, 주인에게 묻는다.`;
 export const circlingWords = (view) => `같은 남은 목록으로 멈추려 한 것이 ${view.circling.tells}번이고, 그 사이 통과한 줄이 없다. 같은 방법을 되풀이하지 말고 방법을 바꾸거나, 무엇이 막혔는지 주인에게 말한다.`;
 const LAST_LOOK = '마지막에 보는 줄이다. 다른 막는 줄이 모두 통과한 뒤에 본다';
+const LATER_STAGE = '앞선 단계의 막는 줄이 통과한 뒤에 본다';
+const laterWords = (line) => (line.key === ASKED.key ? LAST_LOOK : LATER_STAGE);
 const WHOLE = '맡긴 것이 작업물에 다 있다고 볼 때 `sz judge asked` 로 본다(Codex 를 못 쓸 때만 `sz:judge`). 빠진 것이 있으면 그것부터 만든다';
 const HOW = {
   check: '`sz gate` 가 명령을 돌려서 적는다',
@@ -891,7 +1120,7 @@ export function renderLeft(view) {
         if (who === DO) out.push(`    ${line.kind === 'ask' ? (line.files.length === 0 ? '주인이 볼 것이 아직 없다' : '주인이 아니라고 했다. 고친 뒤 다시 묻는다') : line.waived ? `이전 버전에서 주인이 넘긴 줄이다. \`sz judge ${line.id}\` 로 다시 보거나, 주인이 지금 버전을 보고 친 말이 있은 뒤에 \`sz answer yes ${line.id}\` 로 다시 넘긴다` : line.key === ASKED.key ? WHOLE : HOW[line.kind]}`);
         else if (who === OWNER) out.push(`    ${line.capped ? heldWords(line) : HOW.ask}`);
         else if (who === CANNOT && line.kind === 'judge') out.push(`    판정자가 확인하지 못했다. 환경을 고쳐 \`sz judge ${line.id}\` 로 다시 보거나, 주인이 직접 확인하고 친 말이 있은 뒤에 \`sz answer yes ${line.id}\` 로 넘긴다`);
-        else if (who === LATER) out.push(`    ${LAST_LOOK}`);
+        else if (who === LATER) out.push(`    ${laterWords(line)}`);
       }
     }
   };

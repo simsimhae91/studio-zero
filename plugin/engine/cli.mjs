@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ASKED, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, heardIn, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, versionOf } from './core.mjs';
+import { ASKED, LATER, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, heardIn, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, validContext, versionOf } from './core.mjs';
 import { judge } from './judge.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
@@ -84,7 +84,10 @@ function start(name) {
     const since = before.records.at(-1)?.t ?? '';
     const known = new Set(before.records.filter((record) => record.type === 'said').map((record) => `${record.heardAt}\n${record.text}`));
     for (const heard of heardIn(root, process.env.CLAUDE_CODE_SESSION_ID)) {
-      if (heard.t > since && !known.has(`${heard.t}\n${heard.text}`)) append(root, { type: 'said', text: heard.text, heardAt: heard.t });
+      if (heard.t > since && !known.has(`${heard.t}\n${heard.text}`)) {
+        const context = validContext(heard.context);
+        append(root, { type: 'said', text: heard.text, heardAt: heard.t, ...(context ? { context } : {}) });
+      }
     }
   }
   say(renderStatus(look(root)));
@@ -130,7 +133,10 @@ function gate(ids) {
     targets = ids.map((id) => view.lines.find((line) => line.id === id) ?? refuse(`그런 줄이 없다: ${id}`));
     const notChecks = targets.filter((line) => line.kind !== 'check');
     if (notChecks.length > 0) refuse(`gate 는 check 줄만 돌린다: ${notChecks.map((line) => `${line.id}(${line.kind})`).join(', ')}`);
-  } else targets = view.lines.filter((line) => line.kind === 'check' && line.blocks && line.state !== 'pass');
+  } else {
+    const laterKeys = new Set(view.blocking.filter((line) => line.who === LATER).map((line) => line.key));
+    targets = view.lines.filter((line) => line.kind === 'check' && line.blocks && line.state !== 'pass' && !laterKeys.has(line.key));
+  }
   for (const line of targets) {
     const { record, moved } = run(root, view.life, line);
     say(`${record.result === 'pass' ? '통과' : record.result === 'fail' ? '통과 못 함' : '확인 못 함'} · ${line.id} · \`${line.text}\` — exit ${record.exit}${record.out ? `\n${record.out.split('\n').slice(-12).map((row) => `    ${row}`).join('\n')}` : ''}`);

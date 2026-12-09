@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, append, findRoot, heardFile, heardOf, circlingWords, judgeTargets, look, openWork, placeIn, renderLeft, renderStatus } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, activeJudges, append, circlingFor, circlingWords, findRoot, heardFile, heardOf, judgeTargets, lastAssistantContext, look, openWork, placeIn, renderLeft, renderStatus, stopFingerprint } from '../engine/core.mjs';
 import { VERDICT_SHAPE, readVerdict, recordVerdict } from '../engine/verdict.mjs';
 
 export { readVerdict };
@@ -25,11 +25,15 @@ function heard(call) {
   const text = typeof call.prompt === 'string' ? call.prompt : '';
   if (text.trim() === '' || NOT_THE_OWNER.test(text)) return;
   const at = new Date().toISOString();
+  const root = findRoot(call.cwd ?? process.cwd());
+  const open = Boolean(root && openWork(root));
+  const context = lastAssistantContext(call.transcript_path, text);
   const file = heardFile(call.session_id);
   try {
     mkdirSync(dirname(file), { recursive: true });
     // Kept as a list: the request for a work that has not started yet is often more than one message.
-    writeFileSync(file, JSON.stringify([...heardOf(file), { t: at, text, cwd: call.cwd ?? null, session: call.session_id ?? null }].slice(-HEARD_KEPT)));
+    const entry = { t: at, text, cwd: call.cwd ?? null, session: call.session_id ?? null, ...(context ? { context } : {}) };
+    writeFileSync(file, JSON.stringify([...heardOf(file), entry].slice(-HEARD_KEPT)));
     const old = Date.now() - KEPT_FOR_DAYS * 86_400_000;
     for (const name of readdirSync(dirname(file))) {
       const path = `${dirname(file)}/${name}`;
@@ -38,8 +42,7 @@ function heard(call) {
   } catch {
     // words that could not be kept outside the project are still kept inside it, below
   }
-  const root = findRoot(call.cwd ?? process.cwd());
-  if (root && openWork(root)) append(root, { type: 'said', text, heardAt: at });
+  if (open) append(root, { type: 'said', text, heardAt: at, ...(context ? { context } : {}) });
 }
 
 function sessionStart(call) {
@@ -193,30 +196,61 @@ function stop(call) {
     append(root, { type: 'done' });
     return;
   }
+  const active = activeJudges(root);
+  const isRunning = (line) => {
+    if (line.kind !== 'judge') return false;
+    const currentAt = line.key === ASKED.key ? line.at : line.hash;
+    return active.some((entry) => entry.key === line.key && entry.at === currentAt);
+  };
+  const mineAll = view.blocking.filter((line) => line.who === DO);
+  const running = mineAll.filter(isRunning);
+  const uncovered = mineAll.filter((line) => !isRunning(line));
+  const runningKeys = new Set(running.map((line) => line.key));
   // A line that has had its looks waits for the owner, and the session is the one who has to put it to them: it
   // is told so once, like a list, even when nothing else is left for it to do.
-  const held = view.blocking.some((line) => line.capped && line.who === OWNER);
-  if (view.status === 'going' || held) {
+  const heldLines = view.blocking.filter((line) => line.capped && line.who === OWNER);
+  const held = heldLines.length > 0;
+  const going = uncovered.length > 0;
+  const { sig, at } = running.length > 0 ? stopFingerprint(uncovered, heldLines) : { sig: view.sig, at: view.at };
+  if (going || held) {
     // A list is said once. A session that still stops after it is let go, and nothing is written as passed.
-    const fresh = view.told?.sig !== view.sig;
+    const fresh = view.told?.sig !== sig;
     // The same list over work that has changed since: the session may have finished what a line is about with nobody
     // looking, and a hook that had already spoken would stay silent at the one stop that matters. It is asked once,
     // shortly. Not twice in a row: while something else keeps writing, a session that waits is not held each time
     // it says so. A telling that kept no version (an older engine's) is left as it was.
-    const moved = view.status === 'going' && !fresh && view.told.at != null && view.told.at !== view.at && !(call.stop_hook_active && view.told.again);
+    const moved = going && !fresh && view.told.at != null && view.told.at !== at && !(call.stop_hook_active && view.told.again);
     if (fresh || moved) {
-      append(root, { type: 'told', sig: view.sig, at: view.at, ...(moved ? { again: true } : {}) });
-      const mine = view.blocking.filter((line) => line.who === DO).map((line) => (line.kind ? `${line.id}(${line.kind})` : line.id)).join(', ');
+      append(root, { type: 'told', sig, at, ...(moved ? { again: true } : {}) });
+      const started = view.records.findLastIndex((record) => record.type === 'start');
+      const ours = started >= 0 ? view.records.slice(started) : [];
+      const circling = running.length > 0 ? circlingFor(ours, sig) : view.circling;
+      const shownView = running.length > 0
+        ? { ...view, blocking: view.blocking.filter((line) => !runningKeys.has(line.key)), circling }
+        : view;
+      const mine = uncovered.map((line) => (line.kind ? `${line.id}(${line.kind})` : line.id)).join(', ');
+      const runningNote = running.length > 0 ? `\n(판정 중이라 제외한 줄: ${running.map((line) => line.id).join(', ')})` : '';
       return reply({
         decision: 'block',
         reason: fresh
-          ? `sz: 아직 완료가 아니다 (${view.life.name}).\n${renderLeft(view)}\n\n지금 할 수 있는 것은 하고, 만드는 중이거나 주인을 기다리거나 할 수 없는 것이면 무엇이 남았고 왜인지를 주인에게 그대로 말하고 멈춘다. 작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다. \`sz status\` 가 전체를 보여 준다.`
-          : `sz: 지난번에 말한 뒤 작업물이 바뀌었고 남은 줄은 그대로다 (${view.life.name}): ${mine}.\n그 줄이 보는 것을 다 만들었으면 지금 확인을 받는다 (judge 는 \`sz judge <id>\`, check 는 \`sz gate\`). 만드는 중이거나 주인을 기다리는 것이면 그렇게 말하고 멈춘다. \`sz status\` 가 전체를 보여 준다.${view.circling ? `\n${circlingWords(view)}` : ''}`,
+          ? `sz: 아직 완료가 아니다 (${view.life.name}).\n${renderLeft(shownView)}${runningNote}\n\n지금 할 수 있는 것은 하고, 만드는 중이거나 주인을 기다리거나 할 수 없는 것이면 무엇이 남았고 왜인지를 주인에게 그대로 말하고 멈춘다. 작업물이 바뀌기 전에는 이 목록을 다시 말하지 않는다. \`sz status\` 가 전체를 보여 준다.`
+          : `sz: 지난번에 말한 뒤 작업물이 바뀌었고 남은 줄은 그대로다 (${view.life.name}): ${mine}.${runningNote}\n그 줄이 보는 것을 다 만들었으면 지금 확인을 받는다 (judge 는 \`sz judge <id>\`, check 는 \`sz gate\`). 만드는 중이거나 주인을 기다리는 것이면 그렇게 말하고 멈춘다. \`sz status\` 가 전체를 보여 준다.${circling ? `\n${circlingWords({ circling })}` : ''}`,
       });
     }
   }
-  const names = view.blocking.map((line) => `${line.id}(${line.who === DO ? '남음' : line.who === 'owner' ? '주인 답 대기' : line.who === LATER ? '끝에 봄' : '확인 못 함'})`).join(', ');
-  reply({ systemMessage: `sz ${view.life.name}: ${view.status === 'stopped' ? '멈춤' : '완료 아님'} — ${names}` });
+  const label = (line) =>
+    runningKeys.has(line.key)
+      ? '판정 중'
+      : line.who === DO
+        ? '남음'
+        : line.who === OWNER
+          ? '주인 답 대기'
+          : line.who === LATER
+            ? (line.key === ASKED.key ? '끝에 봄' : '앞 단계 뒤')
+            : '확인 못 함';
+  const names = view.blocking.map((line) => `${line.id}(${label(line)})`).join(', ');
+  const stateLabel = running.length > 0 && !going ? '판정 중' : view.status === 'stopped' ? '멈춤' : '완료 아님';
+  reply({ systemMessage: `sz ${view.life.name}: ${stateLabel} — ${names}` });
 }
 
 async function main() {

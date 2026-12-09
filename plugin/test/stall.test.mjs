@@ -28,7 +28,7 @@ must:
 
 function project() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-stall-')));
-  const env = { ...process.env, SZ_HEARD_DIR: join(root, '.heard'), CLAUDE_CODE_SESSION_ID: 'stall' };
+  const env = { ...process.env, SZ_HEARD_DIR: join(root, '.heard'), SZ_RUN_DIR: join(root, '.running'), CLAUDE_CODE_SESSION_ID: 'stall' };
   const write = (path, text) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -161,7 +161,7 @@ test('told the same list four times with nothing passing between is shown, and i
 
 function selfWritingProject() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-stall-self-')));
-  const env = { ...process.env, SZ_HEARD_DIR: join(root, '.heard'), CLAUDE_CODE_SESSION_ID: 'stall-self' };
+  const env = { ...process.env, SZ_HEARD_DIR: join(root, '.heard'), SZ_RUN_DIR: join(root, '.running'), CLAUDE_CODE_SESSION_ID: 'stall-self' };
   const write = (path, text) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);

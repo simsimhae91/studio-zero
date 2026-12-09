@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { look } from '../engine/core.mjs';
+import { activeJudges, filesOf, look, workFiles } from '../engine/core.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SZ = join(PLUGIN, 'bin', 'sz');
@@ -91,14 +91,16 @@ function setup() {
     project: join(root, 'project'),
     codexHome: join(root, 'codex-home'),
     heard: join(root, 'heard'),
+    running: join(root, 'running'),
     stageTmp: join(root, 'stage-tmp'),
   };
-  for (const dir of [dirs.project, dirs.codexHome, dirs.heard, dirs.stageTmp]) mkdirSync(dir, { recursive: true });
+  for (const dir of [dirs.project, dirs.codexHome, dirs.heard, dirs.running, dirs.stageTmp]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(dirs.project, 'life.md'), LIFE);
   const session = 'judge-test-session';
   const baseEnv = {
     ...process.env,
     SZ_HEARD_DIR: dirs.heard,
+    SZ_RUN_DIR: dirs.running,
     CLAUDE_CODE_SESSION_ID: session,
     CODEX_HOME: dirs.codexHome,
     SZ_JUDGE_TMPDIR: dirs.stageTmp,
@@ -112,7 +114,36 @@ function setup() {
     hook(event, more = {}) {
       const call = { session_id: session, transcript_path: join(root, 'none.jsonl'), cwd: dirs.project, hook_event_name: event, ...more };
       const ran = spawnSync(process.execPath, [HOOK], { cwd: dirs.project, encoding: 'utf8', env: baseEnv, input: JSON.stringify(call) });
-      return { code: ran.status, out: ran.stdout, err: ran.stderr };
+      let said = null;
+      try {
+        said = ran.stdout.trim() === '' ? null : JSON.parse(ran.stdout);
+      } catch {
+        said = { unreadable: ran.stdout };
+      }
+      return { code: ran.status, out: ran.stdout, err: ran.stderr, said };
+    },
+    spawnJudge(codexBinDir, args, extraEnv = {}) {
+      const env = {
+        ...baseEnv,
+        ...KEYS,
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
+        PATH: `${codexBinDir}:${process.env.PATH || ''}`,
+        ...extraEnv,
+      };
+      delete env.SZ_CODEX_BIN;
+      return spawn(process.execPath, [SZ, 'judge', ...args], { cwd: dirs.project, env });
+    },
+    markers() {
+      const found = [];
+      for (const sub of readdirSync(dirs.running)) {
+        const full = join(dirs.running, sub);
+        try {
+          for (const file of readdirSync(full)) if (file.endsWith('.json')) found.push(join(full, file));
+        } catch {
+          // ignore
+        }
+      }
+      return found;
     },
     szSync(...args) {
       const ran = spawnSync(process.execPath, [SZ, ...args], { cwd: dirs.project, encoding: 'utf8', env: baseEnv });
@@ -405,6 +436,169 @@ test('a line re-opened after five failed versions automatically runs at high eff
     assert.ok(codexLow.calls()[1].args.includes('model_reasoning_effort="low"'));
     assert.equal(p.ledger().findLast((r) => r.type === 'result' && r.id === 'asked').effort, 'low');
   } finally {
+    p.done();
+  }
+});
+
+async function waitFor(check, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('timed out waiting for condition');
+}
+
+function waitClose(child) {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve();
+    child.once('close', () => resolve());
+  });
+}
+
+test('background sz judge suppresses Stop block, told, and circling while running; partial coverage, edits, and SIGKILL still alert', async () => {
+  const p = setup();
+  const children = [];
+  try {
+    writeFileSync(join(p.project, '.sz', 'lifecycle.md'), `# t
+하나 만든다.
+runs: 없음
+
+## make
+goal: 결과물이 있다
+artifact: out/**
+must:
+- judge: 결과물을 처음 보는 사람이 쓸 수 있다
+- judge: 결과물의 부분들이 서로 어긋나지 않는다
+`);
+    p.hook('UserPromptSubmit', { prompt: '두 줄로 바꿉니다' });
+    assert.equal(p.szSync('answer', 'yes', 'musts').code, 0);
+
+    const hang = fakeCodex(p.root, 'hang');
+    const both = p.spawnJudge(hang.bin, ['make.m1', 'make.m2']);
+    children.push(both);
+    await waitFor(() => p.markers().length === 1);
+
+    // Marker lives outside project: zero contamination of filesOf / workFiles / .sz/**.
+    assert.deepEqual(filesOf(p.project, ['**']), ['life.md', 'out/a.txt']);
+    assert.deepEqual(filesOf(p.project, ['.sz/**']), ['.sz/lifecycle.md']);
+    assert.deepEqual(workFiles(p.project, p.view().life), ['out/a.txt']);
+
+    // Repeated Stop hooks while all DO lines are judging never block, write told, or trigger circling.
+    for (let i = 0; i < 5; i += 1) {
+      const stopped = p.hook('Stop', { stop_hook_active: false, last_assistant_message: '판정 기다리는 중' });
+      assert.equal(stopped.said.decision, undefined);
+      assert.match(stopped.said.systemMessage, /sz t: 판정 중 — make\.m1\(판정 중\), make\.m2\(판정 중\)/);
+    }
+    assert.equal(p.ledger().filter((row) => row.type === 'told').length, 0);
+    assert.equal(p.view().circling, null);
+
+    // SIGTERM cleans up marker cleanly.
+    both.kill('SIGTERM');
+    await waitClose(both);
+    assert.equal(p.markers().length, 0);
+
+    // Partial coverage: only make.m1 is judging, make.m2 is uncovered -> Stop still alerts make.m2.
+    const one = p.spawnJudge(hang.bin, ['make.m1']);
+    children.push(one);
+    await waitFor(() => p.markers().length === 1);
+    const partial = p.hook('Stop', { stop_hook_active: false, last_assistant_message: '기다림' });
+    assert.equal(partial.said.decision, 'block');
+    assert.match(partial.said.reason, /make\.m2/);
+    assert.match(partial.said.reason, /\(판정 중이라 제외한 줄: make\.m1\)/);
+    assert.doesNotMatch(partial.said.reason.split('(판정 중이라 제외한 줄')[0], /make\.m1/);
+    assert.equal(p.hook('Stop', { stop_hook_active: true, last_assistant_message: '기다림' }).said.decision, undefined);
+
+    // SIGKILL leaves marker file behind; Stop detects dead PID, prunes it, and alerts make.m1 again.
+    one.kill('SIGKILL');
+    await waitClose(one);
+    assert.equal(p.markers().length, 1, 'SIGKILL cannot run cleanup');
+    const afterKill = p.hook('Stop', { stop_hook_active: false, last_assistant_message: '기다림' });
+    assert.equal(p.markers().length, 0, 'dead marker pruned automatically');
+    assert.equal(afterKill.said.decision, 'block');
+    assert.match(afterKill.said.reason, /make\.m1/);
+
+    // Parallel sz judge runs hold separate markers; editing watched files invalidates stale marker coverage.
+    const p1 = p.spawnJudge(hang.bin, ['make.m1']);
+    const p2 = p.spawnJudge(hang.bin, ['make.m2']);
+    children.push(p1, p2);
+    await waitFor(() => p.markers().length === 2);
+    assert.equal(p.hook('Stop', { stop_hook_active: false }).said.decision, undefined);
+
+    p1.kill('SIGTERM');
+    await waitClose(p1);
+    assert.equal(p.markers().length, 1, 'remaining parallel judge keeps its own marker');
+    const oneLeft = p.hook('Stop', { stop_hook_active: false });
+    assert.equal(oneLeft.said.decision, 'block');
+    assert.match(oneLeft.said.reason, /\(판정 중이라 제외한 줄: make\.m2\)/);
+
+    // Mutating watched files invalidates the running judge's hash -> Stop no longer treats make.m2 as covered.
+    p.write('out/a.txt', 'changed-while-running');
+    const edited = p.hook('Stop', { stop_hook_active: false });
+    assert.equal(edited.said.decision, 'block');
+    assert.doesNotMatch(edited.said.reason, /판정 중이라 제외한 줄/);
+    assert.match(edited.said.reason, /make\.m2/);
+
+    p2.kill('SIGTERM');
+    await waitClose(p2);
+    assert.equal(p.markers().length, 0);
+
+    // Early return paths (login failure, sandbox EPERM) leave zero markers behind.
+    const badLogin = fakeCodex(p.root, 'apikey');
+    assert.equal((await p.szJudge(badLogin.bin, ['make.m1'])).code, 1);
+    assert.equal(p.markers().length, 0);
+
+    const locked = join(p.root, 'locked-home-early');
+    mkdirSync(locked, { recursive: true });
+    chmodSync(locked, 0o555);
+    try {
+      const okCodex = fakeCodex(p.root, 'ok', { verdict: { sz: 'verdict', lines: [] } });
+      const res = await p.szJudge(okCodex.bin, ['make.m1'], { CODEX_HOME: locked });
+      assert.ok(res.code === 1 || res.code === 3);
+      assert.equal(p.markers().length, 0);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+
+    // Expired TTL markers are always pruned; live non-judge PID reuse is also pruned when `ps` is permitted.
+    const liveReused = p.spawnJudge(hang.bin, ['make.m1']);
+    children.push(liveReused);
+    await waitFor(() => p.markers().length === 1);
+    const realMarkerDir = dirname(p.markers()[0]);
+    liveReused.kill('SIGTERM');
+    await waitClose(liveReused);
+    assert.equal(p.markers().length, 0);
+    const expiredFile = join(realMarkerDir, `${process.pid}-expired.json`);
+    writeFileSync(expiredFile, JSON.stringify({
+      pid: process.pid,
+      root: p.project,
+      startedAt: new Date(Date.now() - 2_000_000).toISOString(),
+      timeoutMs: 60_000,
+      targets: [{ key: p.line('make.m2').key, id: 'make.m2', at: p.line('make.m2').hash }],
+    }));
+    assert.deepEqual(activeJudges(p.project, { ...process.env, SZ_RUN_DIR: p.running }), []);
+    assert.equal(existsSync(expiredFile), false, 'expired TTL marker pruned');
+
+    if (spawnSync('ps', ['-o', 'pid=', '-p', String(process.pid)]).status === 0) {
+      const reusedFile = join(realMarkerDir, `${process.pid}-reused.json`);
+      writeFileSync(reusedFile, JSON.stringify({
+        pid: process.pid,
+        root: p.project,
+        startedAt: new Date().toISOString(),
+        timeoutMs: 900_000,
+        targets: [{ key: p.line('make.m1').key, id: 'make.m1', at: p.line('make.m1').hash }],
+      }));
+      assert.deepEqual(activeJudges(p.project, { ...process.env, SZ_RUN_DIR: p.running }), []);
+      assert.equal(existsSync(reusedFile), false, 'reused non-judge PID marker pruned');
+    }
+  } finally {
+    for (const child of children) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already closed
+      }
+    }
     p.done();
   }
 });

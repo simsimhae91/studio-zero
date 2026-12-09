@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { counts, filesOf, forget, hashOf, look, parse } from '../engine/core.mjs';
+import { CONTEXT_MAX_CHARS, counts, filesOf, forget, hashOf, judgeTargets, look, parse } from '../engine/core.mjs';
 import { readVerdict } from '../hooks/gate.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,8 +20,9 @@ const HOOK = join(PLUGIN, 'hooks', 'gate.mjs');
 function project(lifecycle) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-test-')));
   const heard = join(root, '.heard');
+  const running = join(root, '.running');
   const session = 'test-session';
-  const env = { ...process.env, SZ_HEARD_DIR: heard, CLAUDE_CODE_SESSION_ID: session };
+  const env = { ...process.env, SZ_HEARD_DIR: heard, SZ_RUN_DIR: running, CLAUDE_CODE_SESSION_ID: session };
   const here = {
     root,
     write(path, text) {
@@ -49,8 +50,8 @@ function project(lifecycle) {
       }
       return { code: ran.status, said, ...(ran.stderr ? { err: ran.stderr } : {}) };
     },
-    owner(text) {
-      return here.hook('UserPromptSubmit', { prompt: text });
+    owner(text, more = {}) {
+      return here.hook('UserPromptSubmit', { prompt: text, ...more });
     },
     judge(verdict, more = {}) {
       const message = typeof verdict === 'string' ? verdict : `본 것을 적는다.\n\n\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\``;
@@ -1774,5 +1775,204 @@ test('a waiver from an earlier work does not grant a waived shortcut in a new wo
     assert.equal(p.sz('answer', 'yes', 'make.m1').code, 2);
   } finally {
     p.done();
+  }
+});
+
+test('UserPromptSubmit captures preceding assistant text as said.context without polluting said.text, wordsHash, or status body', () => {
+  const p = project(THING);
+  try {
+    const transcript = join(p.root, 'session.jsonl');
+    const row = (obj) => `${JSON.stringify(obj)}\n`;
+    const uRow = (content, more = {}) => row({ type: 'user', message: { role: 'user', content }, ...more });
+    const aRow = (content, more = {}) => row({ type: 'assistant', message: { role: 'assistant', content }, ...more });
+
+    // First input (no assistant message yet): no context and no status pointer.
+    writeFileSync(transcript, '');
+    p.owner('초안 만들어 줘', { transcript_path: transcript });
+    p.sz('start', 'shelf/thing.md');
+    assert.equal(p.ledger().find((r) => r.type === 'said').context, undefined);
+
+    // Multi-block assistant turn with thinking, tool_use, tool_result, Stop hook feedback, and closing line.
+    appendFileSync(transcript, [
+      uRow('초안 만들어 줘'),
+      aRow([{ type: 'thinking', thinking: '내부 생각은 들어가면 안 된다' }, { type: 'text', text: '다음 3가지를 제안합니다:\n1. 항목 A\n2. 항목 B\n3. 항목 C' }, { type: 'tool_use', name: 'Read', input: { file_path: 'draft.md' } }]),
+      uRow([{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }], { toolUseResult: { ok: true } }),
+      aRow([{ type: 'text', text: '사이드체인 글은 제외' }], { isSidechain: true }),
+      uRow('Stop hook feedback:\n아직 완료가 아니다'),
+      aRow([{ type: 'text', text: '어떻게 진행할까요?' }]),
+    ].join(''));
+
+    p.owner('전부 제안대로.', { transcript_path: transcript });
+    const saidRows = p.ledger().filter((r) => r.type === 'said');
+    assert.equal(saidRows.length, 2);
+    assert.equal(saidRows[1].text, '전부 제안대로.');
+    assert.deepEqual(saidRows[1].context, {
+      by: 'assistant',
+      text: '다음 3가지를 제안합니다:\n1. 항목 A\n2. 항목 B\n3. 항목 C\n\n어떻게 진행할까요?',
+    });
+
+    // Consecutive human input without an assistant turn in between attaches no duplicate context.
+    appendFileSync(transcript, uRow('전부 제안대로.'));
+    p.owner('아, 색은 파랑으로', { transcript_path: transcript });
+    const third = p.ledger().filter((r) => r.type === 'said')[2];
+    assert.equal(third.text, '아, 색은 파랑으로');
+    assert.equal(third.context, undefined);
+
+    // sz status shows a one-line pointer only on rows with context and never inlines assistant text.
+    const status = p.sz('status').out;
+    const lines = status.split('\n');
+    const firstLine = lines.find((line) => line.includes('"초안 만들어 줘"'));
+    const secondLine = lines.find((line) => line.includes('"전부 제안대로."'));
+    const thirdLine = lines.find((line) => line.includes('"아, 색은 파랑으로"'));
+    assert.ok(firstLine && !firstLine.includes('직전 세션 발화'), firstLine);
+    assert.ok(secondLine && secondLine.includes('직전 세션 발화') && secondLine.includes('의 context — 주인의 말 아님'), secondLine);
+    assert.ok(thirdLine && !thirdLine.includes('직전 세션 발화'), thirdLine);
+    assert.doesNotMatch(status, /다음 3가지를 제안합니다|내부 생각|사이드체인/);
+
+    // sz answer attaches only said.text, never context.text; wordsHash depends only on said.text.
+    p.writeEarlier('draft.md', '제목\n');
+    const beforeWordsHash = p.view().asked.wordsHash;
+    p.owner('3. 넘김', { transcript_path: transcript }); // transcript ends with user row, so no context
+    assert.notEqual(p.view().asked.wordsHash, beforeWordsHash);
+    assert.equal(p.sz('answer', 'yes', 'draft.m1').code, 0);
+    assert.equal(p.ledger().findLast((r) => r.type === 'result').words, '3. 넘김');
+  } finally {
+    p.done();
+  }
+});
+
+test('said.context carries through pre-start heardFile, caps tail at CONTEXT_MAX_CHARS, handles flushed prompt, and fails open', () => {
+  const p = project(ONE);
+  try {
+    const transcript = join(p.root, 'pre-start.jsonl');
+    const huge = `HEAD_CUT_${'가'.repeat(CONTEXT_MAX_CHARS + 500)}_TAIL_KEPT`;
+    // Transcript already has the current prompt flushed at the end.
+    writeFileSync(transcript, [
+      JSON.stringify({ type: 'user', message: { role: 'user', content: '무엇이 좋나요?' } }),
+      JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: huge }] } }),
+      JSON.stringify({ type: 'user', message: { role: 'user', content: 'A' } }),
+    ].join('\n') + '\n');
+
+    p.owner('A', { transcript_path: transcript });
+    p.sz('start', 'shelf/thing.md');
+    const said = p.ledger().find((r) => r.type === 'said');
+    assert.equal(said.text, 'A');
+    assert.equal(said.context.by, 'assistant');
+    assert.equal(said.context.truncated, true);
+    assert.equal(said.context.totalLength, huge.length);
+    assert.equal(said.context.text.length, CONTEXT_MAX_CHARS);
+    assert.ok(said.context.text.endsWith('_TAIL_KEPT'));
+    assert.ok(!said.context.text.includes('HEAD_CUT_'));
+    assert.match(p.sz('status').out, new RegExp(`${huge.length}자 가운데 뒤 ${CONTEXT_MAX_CHARS}자`));
+
+    // Fail-open on corrupt or drifted transcripts: hook exits 0 and still records said.text.
+    const broken = join(p.root, 'broken.jsonl');
+    writeFileSync(broken, 'not json\n{"kind":"v2_event","payload":"changed"}\n');
+    const ran = p.owner('괜찮아', { transcript_path: broken });
+    assert.equal(ran.code, 0);
+    const last = p.ledger().filter((r) => r.type === 'said').at(-1);
+    assert.equal(last.text, '괜찮아');
+    assert.equal(last.context, undefined);
+  } finally {
+    p.done();
+  }
+});
+
+test('earlier open stage defers later stage DO lines to LATER without removing blocks, while skipping untouched earlier stages stays free', () => {
+  const THREE = `# three
+세 단계 절차
+runs: 없음
+
+## first
+goal: 첫 단계 기록이 있다
+artifact: .sz/first.md
+must:
+- judge: 첫 단계 기록이 충분하다
+- ask: 주인이 첫 단계 기록을 확인했다
+  on: .sz/first.md
+
+## second
+goal: 둘째 단계 기록이 있다
+artifact: .sz/second.md
+must:
+- judge: 둘째 단계 기록이 일관된다
+
+## final
+goal: 결과물이 있다
+artifact: **
+must:
+- judge: 결과물이 둘째 단계 기록과 맞다
+  on: **, .sz/second.md
+- check: test -f out/ok.txt
+`;
+  const OLD = `# old
+이전 절차
+runs: 없음
+
+## work
+goal: 작업물이 있다
+artifact: **
+`;
+  const p = project(OLD);
+  try {
+    // 1. Mid-work lifecycle swap after code already exists.
+    p.owner('코드 먼저 작업');
+    p.sz('start', 'shelf/thing.md');
+    p.write('src/app.js', 'console.log(1);');
+    writeFileSync(join(p.root, '.sz', 'lifecycle.md'), THREE);
+    p.owner('세 단계 절차로 바꾼다');
+    assert.equal(p.sz('answer', 'yes', 'musts').code, 0);
+
+    // Touching first stage: final stays blocks=true, but moves to who=later while first is open.
+    p.writeEarlier('.sz/first.md', '첫 기록');
+    const who = () => Object.fromEntries(p.view().blocking.map((line) => [line.id, line.who]));
+    assert.equal(p.line('final.m1').blocks, true);
+    assert.equal(p.line('final.m2').blocks, true);
+    assert.deepEqual(who(), { 'first.m1': 'do', 'first.m2': 'owner', 'final.m1': 'later', 'final.m2': 'later', asked: 'later' });
+    assert.match(p.sz('status').out, /final\.m1[\s\S]*앞선 단계의 막는 줄이 통과한 뒤에 본다/);
+    assert.deepEqual(judgeTargets(p.view(), []).targets.map((line) => line.id), ['first.m1']);
+    assert.deepEqual(judgeTargets(p.view(), [p.line('final.m1')]).targets.map((line) => line.id), ['final.m1']);
+
+    // Unnamed gate skips later-stage check; named gate still runs it.
+    const skippedGate = p.sz('gate');
+    assert.doesNotMatch(skippedGate.out, /통과 못 함 · final\.m2/);
+    assert.equal(p.line('final.m2').state, 'unseen');
+
+    // Once first.m1 passes, only owner ask (first.m2) remains -> status is stopped, Stop does not push final.
+    p.judge({ sz: 'verdict', lines: [{ id: 'first.m1', at: p.line('first.m1').hash, result: 'pass', why: '충분하다', findings: [] }] });
+    assert.equal(p.view().status, 'stopped');
+    const waiting = p.stop();
+    assert.equal(waiting.said.decision, undefined);
+    assert.match(waiting.said.systemMessage, /final\.m1\(앞 단계 뒤\)/);
+
+    // Owner approves first.m2, session starts second stage and edits .sz/second.md repeatedly.
+    p.owner('첫 기록 확인');
+    assert.equal(p.sz('answer', 'yes', 'first.m2').code, 0);
+    p.write('.sz/second.md', '둘째 기록 v1');
+    assert.deepEqual(who(), { 'second.m1': 'do', 'final.m1': 'later', 'final.m2': 'later', asked: 'later' });
+    // Even though final.m1 watches .sz/second.md, editing .sz/second.md does not put final.m1 into Stop DO list.
+    const secondStop = p.stop();
+    assert.equal(secondStop.said.decision, 'block');
+    assert.doesNotMatch(secondStop.said.reason.split('다른 줄이 통과한 뒤에 볼 것')[0], /final\.m1/);
+
+    // Once second.m1 passes, final lines immediately become DO and cannot be skipped.
+    p.judge({ sz: 'verdict', lines: [{ id: 'second.m1', at: p.line('second.m1').hash, result: 'pass', why: '일관된다', findings: [] }] }, { agent_id: 'a2' });
+    assert.deepEqual(who(), { 'final.m1': 'do', 'final.m2': 'do', asked: 'later' });
+  } finally {
+    p.done();
+  }
+
+  // 2. Skipping untouched earlier stages keeps later stage immediately DO.
+  const q = project(THREE);
+  try {
+    q.owner('바로 결과물만 만든다');
+    q.sz('start', 'shelf/thing.md');
+    q.write('src/app.js', 'console.log(2);');
+    assert.equal(q.line('first.m1').blocks, false);
+    assert.equal(q.line('second.m1').blocks, false);
+    const whoQ = Object.fromEntries(q.view().blocking.map((line) => [line.id, line.who]));
+    assert.deepEqual(whoQ, { 'final.m1': 'do', 'final.m2': 'do', asked: 'later' });
+  } finally {
+    q.done();
   }
 });
