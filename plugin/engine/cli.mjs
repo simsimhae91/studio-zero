@@ -169,32 +169,26 @@ function answer(word, ids) {
       return line;
     });
   }
-  const saidAt = Date.parse(said.heardAt ?? said.t);
-  for (const line of targets) {
-    if (line.key === MUSTS.key) {
-      if (word === 'yes') append(root, { type: 'musts', baseline: view.baseline, words: said.text, saidAt: said.heardAt ?? said.t });
-      else say('필수 목록을 주인이 확인한 것으로 되돌린다:\n' + renderLeft({ ...view, blocking: view.blocking.filter((one) => one.key === MUSTS.key) }));
-      continue;
-    }
+  const owner = { words: said.text, saidAt: said.heardAt ?? said.t };
+  const saidAt = Date.parse(owner.saidAt);
+  // Every line is checked before anything is written: an answer that is refused for one line leaves the ledger as it was.
+  const rows = targets.map((line) => {
+    if (line.key === MUSTS.key) return word === 'yes' ? { type: 'musts', baseline: view.baseline, ...owner } : null;
     // The owner's word on a line that has had its looks is a word about what the last look found: typed after it.
     if (line.kind === 'judge' && line.last && Date.parse(line.last.t) > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 것은 이 줄의 마지막 판정보다 앞이다. 그 판정이 찾은 것을 주인에게 보여 주고 답을 받는다.`);
-    if (line.kind === 'judge' && word === 'no') {
-      // Keep looking: the count starts again from here.
-      append(root, { type: 'again', key: line.key, id: line.id, words: said.text, saidAt: said.heardAt ?? said.t });
-      continue;
-    }
+    // Keep looking: the count starts again from here.
+    if (line.kind === 'judge' && word === 'no') return { type: 'again', key: line.key, id: line.id, ...owner };
     if (line.files.length === 0) refuse(`${line.id}: 주인이 볼 것이 아직 없다 (${(line.globs ?? []).join(', ')}).`);
     // A yes is a yes to what was there when it was said.
     const changed = newestChange(root, line.files);
     if (changed.at > saidAt) refuse(`${line.id}: 주인이 마지막으로 말한 뒤에 ${changed.file} 이 바뀌었다. 지금 버전을 본 주인의 말이 없다. 주인에게 지금 것을 보여 주고 답을 받는다.`);
-    if (line.kind === 'judge') {
-      // Let through as it is, in the owner's words. What the last look found stays on the record with it.
-      const found = (line.valid ?? line.last)?.findings;
-      append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result: 'pass', hash: line.hash, by: 'owner', words: said.text, saidAt: said.heardAt ?? said.t, ...(Array.isArray(found) ? { findings: found } : {}), ...(line.key === ASKED.key ? { items: line.last?.items ?? [], saw: line.last?.saw ?? [] } : {}) });
-      continue;
-    }
-    append(root, { type: 'result', key: line.key, id: line.id, kind: 'ask', result: word === 'yes' ? 'pass' : 'fail', hash: line.hash, by: 'owner', words: said.text, saidAt: said.heardAt ?? said.t });
-  }
+    if (line.kind === 'ask') return { type: 'result', key: line.key, id: line.id, kind: 'ask', result: word === 'yes' ? 'pass' : 'fail', hash: line.hash, by: 'owner', ...owner };
+    // Let through as it is, in the owner's words. What the last look found stays on the record with it.
+    const found = (line.valid ?? line.last)?.findings;
+    return { type: 'result', key: line.key, id: line.id, kind: 'judge', result: 'pass', hash: line.hash, by: 'owner', ...owner, ...(Array.isArray(found) ? { findings: found } : {}), ...(line.key === ASKED.key ? { items: line.last?.items ?? [], saw: line.last?.saw ?? [] } : {}) };
+  });
+  if (rows.includes(null)) say('필수 목록을 주인이 확인한 것으로 되돌린다:\n' + renderLeft({ ...view, blocking: view.blocking.filter((one) => one.key === MUSTS.key) }));
+  for (const row of rows) if (row) append(root, row);
   const after = closeIfDone(root);
   if (!after.closed) say(renderStatus(after));
 }

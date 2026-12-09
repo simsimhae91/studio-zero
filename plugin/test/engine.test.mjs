@@ -580,6 +580,22 @@ test("answer attaches the owner's typed words, and only to the version that was 
   p.done();
 });
 
+test('an answer to several lines that refuses one of them writes none of them', () => {
+  const p = project('# t\n## draft\ngoal: 초안\nartifact: draft.md\nmust:\n- ask: 주인이 초안을 봤다\n\n## plan\ngoal: 계획\nartifact: plan.md\nmust:\n- ask: 주인이 계획을 봤다\n');
+  p.owner('초안과 계획을 써 줘');
+  p.sz('start', 'shelf/thing.md');
+  p.writeEarlier('draft.md', '초안\n');
+  p.writeEarlier('plan.md', '계획\n');
+  p.owner('둘 다 이대로 가요');
+  p.write('plan.md', '계획\n몰래 고친 줄\n');
+  const refused = p.sz('answer', 'yes', 'draft.m1', 'plan.m1');
+  assert.equal(refused.code, 2);
+  assert.match(refused.out, /plan\.m1: 주인이 마지막으로 말한 뒤에 plan\.md 이 바뀌었다/);
+  assert.deepEqual(p.ledger().filter((record) => record.type === 'result'), [], 'the line that was fine is not answered either');
+  assert.equal(p.line('draft.m1').state, 'unseen');
+  p.done();
+});
+
 test("the judge's verdict is written by the hook, for the version the judge named", () => {
   const p = project(THING);
   p.owner('만들어 줘');
