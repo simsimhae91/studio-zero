@@ -6,9 +6,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { LOOKS, STALL_FAILS } from '../engine/core.mjs';
-
-const nothing = (hash) => /(^|\.)none$/.test(String(hash));
+import { STALL_FAILS, failChain, failedVersions } from '../engine/core.mjs';
 
 function readLedger(root) {
   const file = join(root, '.sz', 'ledger.jsonl');
@@ -45,58 +43,17 @@ function works(records) {
   return out;
 }
 
-/** How many times in a row the same version of one check line failed, at most, inside one work. */
-function longestStall(rows) {
-  let best = 0;
-  const keys = new Set(rows.filter((r) => r.type === 'result' && r.kind === 'check').map((r) => r.key));
-  for (const key of keys) {
-    let fails = 0;
-    let hash = null;
-    for (const row of rows) {
-      if (row.type === 'musts' || (row.type === 'again' && row.key === key)) {
-        fails = 0;
-        hash = null;
-        continue;
-      }
-      if (row.type !== 'result' || row.key !== key) continue;
-      if (row.result === 'fail') {
-        if (hash !== null && row.hash === hash) fails += 1;
-        else fails = 1;
-        hash = row.hash ?? null;
-        best = Math.max(best, fails);
-      } else {
-        fails = 0;
-        hash = null;
-      }
-    }
-  }
-  return best;
-}
+/**
+ * Whether the engine said, at any run of a check in this work, that the line was running in place: the chain it reads
+ * back from that run, by its own rule.
+ */
+const stalled = (rows) => rows.some((row, at) => row.type === 'result' && row.kind === 'check' && row.result === 'fail' && failChain(rows.slice(0, at + 1), row).fails >= STALL_FAILS);
 
-/** How many times a judge line reached LOOKS distinct failed versions inside one work (same rules as core.mjs). */
-function cappedCount(rows) {
+/** How many times a judge line in this work came to as many failed versions as a line is looked at (core.mjs's count). */
+function heldCount(rows) {
   const keys = new Set(rows.filter((r) => r.type === 'result' && r.kind === 'judge').map((r) => r.key));
   let hits = 0;
-  for (const key of keys) {
-    const mine = rows.filter((r) => r.type === 'result' && r.key === key);
-    const refuted = (hash) => mine.some((r) => r.hash === hash && r.by === 'judge' && r.result === 'fail');
-    let seen = new Set();
-    let hit = false;
-    for (const row of rows) {
-      if (row.key !== key || (row.type !== 'result' && row.type !== 'again')) continue;
-      const passed = row.result === 'pass' && (row.by === 'owner' || (!row.late && !nothing(row.hash) && !refuted(row.hash)));
-      if (row.type === 'again' || passed) {
-        seen = new Set();
-        hit = false;
-      } else if (row.by === 'judge' && row.result === 'fail' && !nothing(row.hash)) {
-        seen.add(row.hash);
-        if (!hit && seen.size >= LOOKS) {
-          hits += 1;
-          hit = true;
-        }
-      }
-    }
-  }
+  for (const key of keys) hits += failedVersions(rows, key, rows.filter((r) => r.type === 'result' && r.key === key)).reached;
   return hits;
 }
 
@@ -114,8 +71,8 @@ function stats(root) {
   let stalls = 0;
   for (const w of ws) {
     const rows = records.slice(w.from, w.to + 1);
-    held += cappedCount(rows);
-    if (longestStall(rows) >= STALL_FAILS) stalls += 1;
+    held += heldCount(rows);
+    if (stalled(rows)) stalls += 1;
   }
 
   const withRead = verdicts.filter((r) => Array.isArray(r.read));

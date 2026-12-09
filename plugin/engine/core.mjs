@@ -489,38 +489,24 @@ function standing(mine, hash, from) {
 const nothing = (hash) => /(^|\.)none$/.test(String(hash));
 
 /**
- * How many times in a row, of this work's records, a check failed without the session changing what the line looks
- * at between runs, counted back from the last. Each failing run's `was` links back to the version left by the run
- * before it, so a check that rewrites its own output still forms one chain. A pass, a run that could not be made, a
- * change made between runs, or the owner's word on the line or on the list ends the count.
+ * A check line's unbroken chain of failures in this work's records, counted back from the last: how many runs failed
+ * without the session changing what the line looks at between them, and the oldest version in the chain (for
+ * `view.at`). Each failing run's `was` links back to the version left by the run before it, so a check that rewrites
+ * its own output still forms one chain. A pass, a run that could not be made, a change made between runs, or the
+ * owner's word on the line or on the list ends it.
  */
-function stallOf(since, line) {
+export function failChain(since, line) {
   let fails = 0;
-  let last = null;
-  let want = line.hash;
+  let base = line.hash;
   for (let at = since.length - 1; at >= 0; at -= 1) {
     const record = since[at];
     if (record.type === 'musts' || (record.type === 'again' && record.key === line.key)) break;
     if (record.type !== 'result' || record.key !== line.key) continue;
-    if (record.result !== 'fail' || record.hash !== want) break;
+    if (record.result !== 'fail' || record.hash !== base) break;
     fails += 1;
-    last ??= record.t;
-    want = record.was ?? record.hash;
+    base = record.was ?? record.hash;
   }
-  return fails >= STALL_FAILS ? { fails, last } : null;
-}
-
-/** The oldest version in a check line's current unbroken chain of failures, for `view.at`. */
-function chainBase(since, line) {
-  let want = line.hash;
-  for (let at = since.length - 1; at >= 0; at -= 1) {
-    const record = since[at];
-    if (record.type === 'musts' || (record.type === 'again' && record.key === line.key)) break;
-    if (record.type !== 'result' || record.key !== line.key) continue;
-    if (record.result !== 'fail' || record.hash !== want) break;
-    want = record.was ?? record.hash;
-  }
-  return want;
+  return { fails, base };
 }
 
 /**
@@ -528,9 +514,10 @@ function chainBase(since, line) {
  * spoke to it (to keep looking, or to let it through), or since this work began; and when that came to as many as a
  * line is looked at. A judge's pass counts as the line passing when it was of the version the line was at, and no
  * judge found that version false. A look at nothing (no file to look at yet) is not counted either way. `mine` is
- * the line's results as its state is read from.
+ * the line's results as its state is read from. `reached` is how many times, since this work began, the count came
+ * to as many as a line is looked at.
  */
-function failedVersions(records, key, mine) {
+export function failedVersions(records, key, mine) {
   let rows = [];
   for (const record of records) {
     if (record.type === 'start') rows = [];
@@ -539,6 +526,7 @@ function failedVersions(records, key, mine) {
   const refuted = (hash) => mine.some((record) => record.hash === hash && record.by === 'judge' && record.result === 'fail');
   let seen = new Set();
   let since = null;
+  let reached = 0;
   for (const record of rows) {
     const passed = record.result === 'pass' && (record.by === 'owner' || (!record.late && !nothing(record.hash) && !refuted(record.hash)));
     if (record.type === 'again' || passed) {
@@ -546,10 +534,13 @@ function failedVersions(records, key, mine) {
       since = null;
     } else if (record.by === 'judge' && record.result === 'fail' && !nothing(record.hash)) {
       seen.add(record.hash);
-      if (seen.size >= LOOKS) since ??= record.t;
+      if (seen.size >= LOOKS && since === null) {
+        since = record.t;
+        reached += 1;
+      }
     }
   }
-  return { looks: seen.size, since };
+  return { looks: seen.size, since, reached };
 }
 
 /**
@@ -607,9 +598,9 @@ export function look(root) {
     const state = valid ? valid.result : last ? 'stale' : 'unseen';
     const blocks = line.force === 'must' && (line.stage === null || (has(line.stage) && (touched(line.stage) || last !== null)));
     const { looks, since } = line.kind === 'judge' ? failedVersions(records, line.key, mine) : { looks: 0, since: null };
-    const stall = line.kind === 'check' ? stallOf(ours, { key: line.key, hash }) : null;
-    const base = line.kind === 'check' ? chainBase(ours, { key: line.key, hash }) : hash;
-    return { ...line, files, hash, base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall };
+    const chain = line.kind === 'check' ? failChain(ours, { key: line.key, hash }) : { fails: 0, base: hash };
+    const stall = chain.fails >= STALL_FAILS ? { fails: chain.fails } : null;
+    return { ...line, files, hash, base: chain.base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall };
   });
 
   // What the owner entrusted in this work: judged from their words and the work itself.
