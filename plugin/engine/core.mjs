@@ -220,10 +220,43 @@ function walk(root, globs, memo, kept) {
 export const filesOf = (root, globs, memo) => walk(root, globs, memo, true);
 export const filesOnDisk = (root, globs, memo) => walk(root, globs, memo, false);
 
+/** Whether a positive glob matches across the repository root rather than a named path or folder. */
+export function isCatchAllGlob(glob) {
+  let pattern = String(glob ?? '').trim().replace(/^(?:\.\/)+/, '');
+  if (pattern.endsWith('/')) pattern = `${pattern.replace(/\/+$/, '')}/**`;
+  if (pattern === '' || pattern === '*' || pattern === '**' || pattern === '**/*') return true;
+  const slash = pattern.indexOf('/');
+  if (slash === -1) return /[*?]/.test(pattern);
+  const first = pattern.slice(0, slash);
+  const rest = pattern.slice(slash + 1);
+  if (first === '*' || first === '**') return /[*?]/.test(rest);
+  return false;
+}
+
+/** Disk walk restricted to globs that name at least one specific path, preventing root catch-alls from hashing .venv/ or target/. */
+export function specificDiskFiles(root, globs, memo) {
+  if (!Array.isArray(globs) || globs.length === 0) return [];
+  let hasSpecific = false;
+  const filtered = [];
+  for (const glob of globs) {
+    if (glob.startsWith('!')) filtered.push(glob);
+    else if (!isCatchAllGlob(glob)) {
+      hasSpecific = true;
+      filtered.push(glob);
+    }
+  }
+  return hasSpecific ? filesOnDisk(root, filtered, memo) : [];
+}
+
+function stageOrDisk(root, globs, memo) {
+  const files = filesOf(root, globs, memo);
+  return files.length > 0 ? files : specificDiskFiles(root, globs, memo);
+}
+
 /** Every file the stages name, each stage's set joined (a stage's `!` takes away from that stage only), and more. */
 export function workFiles(root, life, more = [], memo) {
-  const all = new Set(life.stages.flatMap((stage) => filesOf(root, stage.artifact, memo)));
-  for (const file of filesOf(root, more.filter((glob) => !glob.startsWith('!')), memo)) all.add(file);
+  const all = new Set(life.stages.flatMap((stage) => stageOrDisk(root, stage.artifact, memo)));
+  for (const file of stageOrDisk(root, more.filter((glob) => !glob.startsWith('!')), memo)) all.add(file);
   return [...all].sort();
 }
 
@@ -268,9 +301,21 @@ export function versionOf(root, files, memo) {
 }
 export const hashOf = (root, files, memo) => versionOf(root, files, memo).hash;
 
+function lineTarget(root, life, line, memo) {
+  if (!line.globs) {
+    const tracked = new Set(life.stages.flatMap((stage) => filesOf(root, stage.artifact, memo)));
+    const files = workFiles(root, life, [], memo);
+    return { files, ignored: tracked.size === 0 && files.length > 0 };
+  }
+  const tracked = filesOf(root, line.globs, memo);
+  if (tracked.length > 0) return { files: tracked, ignored: false };
+  const onDisk = specificDiskFiles(root, line.globs, memo);
+  return { files: onDisk, ignored: onDisk.length > 0 };
+}
+
 /** What a list of globs covers now, read afresh: for a line after its command ran. */
-export function filesOfLine(root, life, line) {
-  return line.globs ? filesOf(root, line.globs) : workFiles(root, life);
+export function filesOfLine(root, life, line, memo) {
+  return lineTarget(root, life, line, memo ?? { lists: new Map(), shas: new Map() }).files;
 }
 
 function newestChange(root, files) {
@@ -785,7 +830,7 @@ export function look(root) {
   view.stages = life.stages.map((stage) => {
     const files = filesOf(root, stage.artifact, memo);
     const hash = hashOf(root, files, memo);
-    const onDisk = files.length > 0 ? files : filesOnDisk(root, stage.artifact, memo);
+    const onDisk = files.length > 0 ? files : specificDiskFiles(root, stage.artifact, memo);
     const diskHash = files.length > 0 ? hash : hashOf(root, onDisk, memo);
     return { ...stage, files, hash, seen: onDisk.length, diskHash };
   });
@@ -807,7 +852,7 @@ export function look(root) {
   const ours = view.open ? records.slice(started) : [];
   const hasAgainAfter = (key, t) => ours.some((record) => record.type === 'again' && record.key === key && record.t > t);
   view.lines = life.lines.map((line) => {
-    const files = line.globs ? filesOf(root, line.globs, memo) : workFiles(root, life, [], memo);
+    const { files, ignored } = lineTarget(root, life, line, memo);
     const hash = hashOf(root, files, memo);
     const mine = results.filter((record) => record.key === line.key);
     const valid = standing(mine, hash, from);
@@ -818,7 +863,7 @@ export function look(root) {
     const chain = line.kind === 'check' ? failChain(ours, { key: line.key, hash }) : { fails: 0, base: hash };
     const stall = chain.fails >= STALL_FAILS ? { fails: chain.fails } : null;
     const waived = line.kind === 'judge' && state === 'stale' && last?.by === 'owner' && last.result === 'pass' && last.t >= from && !hasAgainAfter(line.key, last.t);
-    return { ...line, files, hash, base: chain.base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall, waived };
+    return { ...line, files, ignored, hash, base: chain.base, state, valid, last, blocks, looks, capped: state !== 'pass' && looks >= LOOKS, heldSince: since, stall, waived };
   });
 
   // What the owner entrusted in this work: judged from their words and the work itself.
@@ -1038,9 +1083,8 @@ export function renderStatus(view) {
   for (const error of view.errors) out.push(`형식 오류 ${error.line}번 줄: ${error.message}`);
   if (view.unread > 0) out.push(`장부에서 읽지 못한 줄: ${view.unread}`);
 
-  const disk = { lists: new Map(), shas: new Map() };
-  const ignoredNote = (line) => (line.hash === 'none' && line.globs && filesOnDisk(view.root, line.globs, disk).length > 0
-    ? `이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: \`${line.globs.join(', ')}\` — 통과는 버전 없는 통과가 된다. 검사가 쓰는 파일이 검사 대상이 아니면 \`on:\` 을 좁힌다.`
+  const ignoredNote = (line) => (line.ignored && line.globs
+    ? `이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: \`${line.globs.join(', ')}\` — 보는 경로가 모두 무시 목록일 때는 디스크 파일 내용으로 버전을 따르지만 git 에 기록되지 않는 경로다(추적 파일과 섞이면 무시된 쪽은 버전에 들지 않는다). 검사가 쓰는 파일이 검사 대상이 아니면 \`on:\` 을 좁힌다.`
     : null);
   const blocking = [...view.lines.filter((line) => line.blocks), ...(view.open ? [view.asked] : [])];
   out.push('', '완료를 막는 것');

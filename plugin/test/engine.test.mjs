@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CONTEXT_MAX_CHARS, counts, filesOf, forget, hashOf, judgeTargets, look, parse } from '../engine/core.mjs';
+import { CONTEXT_MAX_CHARS, counts, filesOf, forget, hashOf, isCatchAllGlob, judgeTargets, look, parse, specificDiskFiles } from '../engine/core.mjs';
 import { readVerdict } from '../hooks/gate.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -192,7 +192,7 @@ test('a stage whose artifact is ignored by git still blocks once this work build
   const view = p.view();
   assert.equal(view.stages[0].files.length, 0);
   assert.equal(view.stages[0].seen, 1);
-  assert.equal(p.line('build.m1').hash, 'none');
+  assert.notEqual(p.line('build.m1').hash, 'none');
   assert.equal(p.line('build.m1').blocks, true);
   assert.equal(view.status, 'going');
 
@@ -262,6 +262,174 @@ test('ignored-artifact status warning also appears on judge and ask lines lookin
   const warns = status.match(/이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: `dist\/\*\*`/g) ?? [];
   assert.equal(warns.length, 2, status);
   p.done();
+});
+
+test('gitignored-only judge line hashes disk contents: pass goes stale on edit and distinct fails count toward looks', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- judge: 번들이 켜진다\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', 'dist/\n');
+    p.owner('번들 만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('dist/app.js', 'A');
+    forget(p.root);
+    const hashA = p.line('build.m1').hash;
+    assert.notEqual(hashA, 'none');
+    assert.equal(p.line('build.m1').ignored, true);
+    p.judge({ sz: 'verdict', lines: [{ id: 'build.m1', at: hashA, result: 'pass', why: '켜진다', findings: [] }] });
+    assert.equal(p.line('build.m1').state, 'pass');
+
+    p.write('dist/app.js', 'B');
+    forget(p.root);
+    assert.notEqual(p.line('build.m1').hash, hashA);
+    assert.equal(p.line('build.m1').state, 'stale');
+    assert.equal(p.view().blocking.some((line) => line.id === 'build.m1'), true);
+
+    for (let i = 1; i <= 5; i += 1) {
+      p.write('dist/app.js', `broken-${i}`);
+      forget(p.root);
+      const h = p.line('build.m1').hash;
+      p.judge({ sz: 'verdict', lines: [{ id: 'build.m1', at: h, result: 'fail', why: `결함 ${i}`, findings: [{ weight: 'blocks', where: 'dist/app.js', what: `깨짐 ${i}` }] }] }, { agent_id: `a-${i}` });
+      assert.equal(p.line('build.m1').looks, i);
+    }
+    assert.equal(p.line('build.m1').capped, true);
+  } finally {
+    p.done();
+  }
+});
+
+test('gitignored-only check line goes stale when disk file changes and counts failChain deterministically', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- check: "${process.execPath}" check.mjs\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', 'dist/\n');
+    p.write('check.mjs', `import { readFileSync } from 'node:fs';\nprocess.exit(readFileSync('dist/app.js', 'utf8') === 'ok' ? 0 : 1);\n`);
+    p.owner('번들 검증해 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('dist/app.js', 'ok');
+    forget(p.root);
+    assert.match(p.sz('gate').out, /통과 · build\.m1/);
+    assert.equal(p.line('build.m1').state, 'pass');
+
+    p.write('dist/app.js', 'broken');
+    forget(p.root);
+    assert.equal(p.line('build.m1').state, 'stale');
+    for (let i = 0; i < 4; i += 1) assert.equal(p.sz('gate').code, 1);
+    assert.deepEqual(p.line('build.m1').stall, { fails: 4 });
+  } finally {
+    p.done();
+  }
+});
+
+test('gitignored-only ask line routes to owner, refuses stale answer after file edit, and passes on fresh confirmation', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- ask: 주인이 번들을 확인했다\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', 'dist/\n');
+    p.owner('번들 만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.writeEarlier('dist/app.js', 'v1', 30);
+    forget(p.root);
+    const blocking = p.view().blocking.find((line) => line.id === 'build.m1');
+    assert.equal(blocking?.who, 'owner');
+
+    p.owner('v1 확인했다');
+    p.write('dist/app.js', 'v2');
+    const future = new Date(Date.now() + 5000);
+    utimesSync(join(p.root, 'dist/app.js'), future, future);
+    forget(p.root);
+    const refused = p.sz('answer', 'yes', 'build.m1');
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.out, /바뀌었다/);
+
+    p.writeEarlier('dist/app.js', 'v2', 10);
+    forget(p.root);
+    p.owner('v2 도 확인했다');
+    const accepted = p.sz('answer', 'yes', 'build.m1');
+    assert.equal(accepted.code, 0, accepted.out);
+    assert.equal(p.line('build.m1').state, 'pass');
+  } finally {
+    p.done();
+  }
+});
+
+test('asked goes stale when a single gitignored-only stage changes on disk', () => {
+  const p = project(`# shipit\n빌드해서 내보낸다\n\n## build\ngoal: dist/ 에 번들이 있다\nartifact: dist/**\nmust:\n- judge: 번들이 켜진다\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', 'dist/\n');
+    p.owner('번들 만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('dist/app.js', 'A');
+    forget(p.root);
+    assert.ok(p.view().asked.files.includes('dist/app.js'));
+    const view = p.view();
+    p.judge({ sz: 'verdict', asked: { at: view.asked.at, items: [{ item: '번들', result: 'present', where: 'dist/app.js' }], saw: [] } });
+    assert.equal(p.view().asked.state, 'pass');
+
+    p.write('dist/app.js', 'B');
+    forget(p.root);
+    assert.equal(p.view().asked.state, 'stale');
+  } finally {
+    p.done();
+  }
+});
+
+test('catch-all artifact glob never hashes gitignored folders like .venv or target', () => {
+  const p = project(`# repo\n전체 저장소\n\n## build\ngoal: 돌아간다\nartifact: **\nmust:\n- judge: 돌아간다\n\n## empty\ngoal: 빈 전역\nartifact: **, !.gitignore, !shelf/**\nmust:\n- judge: 빈 전역 확인\n`);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', '.venv/\ntarget/\n');
+    p.write('.venv/lib/pkg.py', 'v1');
+    p.write('target/debug/app', 'bin1');
+    p.owner('확인해 줘');
+    p.sz('start', 'shelf/thing.md');
+    const view = p.view();
+    const buildStage = view.stages[0];
+    const buildLine = view.lines.find((line) => line.id === 'build.m1');
+    assert.ok(!buildStage.files.some((file) => file.startsWith('.venv/') || file.startsWith('target/')), buildStage.files.join(', '));
+    assert.ok(!buildLine.files.some((file) => file.startsWith('.venv/') || file.startsWith('target/')), buildLine.files.join(', '));
+    assert.equal(buildStage.seen, buildStage.files.length);
+    const beforeDiskHash = buildStage.diskHash;
+    const beforeLineHash = buildLine.hash;
+
+    // Even when a catch-all stage has zero tracked files, specificDiskFiles skips catch-all globs.
+    const emptyStage = view.stages[1];
+    assert.equal(emptyStage.files.length, 0);
+    assert.equal(emptyStage.seen, 0);
+    assert.equal(emptyStage.diskHash, 'none');
+
+    p.write('.venv/lib/pkg.py', 'v2');
+    p.write('.venv/lib/more.py', 'v3');
+    p.write('target/debug/app', 'bin2');
+    forget(p.root);
+    const after = p.view();
+    assert.equal(after.stages[0].diskHash, beforeDiskHash);
+    assert.equal(after.stages[0].seen, after.stages[0].files.length);
+    assert.equal(after.lines.find((line) => line.id === 'build.m1').hash, beforeLineHash);
+    assert.equal(after.stages[1].seen, 0);
+    assert.equal(after.stages[1].diskHash, 'none');
+  } finally {
+    p.done();
+  }
+});
+
+test('isCatchAllGlob and specificDiskFiles distinguish root wildcards from concrete paths and keep negative globs', () => {
+  for (const glob of ['*', '**', '**/*', './**', '*.js', '**/*.js', '*/**']) assert.equal(isCatchAllGlob(glob), true, glob);
+  for (const glob of ['dist/', 'dist/**', './dist/**', 'src/**/x', '.sz/**', '**/foo', 'app.js']) assert.equal(isCatchAllGlob(glob), false, glob);
+
+  const p = project(`# repo\n경로 분류\n\n## build\ngoal: 번들이 있다\nartifact: dist/**\n`);
+  try {
+    p.write('dist/app.js', 'ok');
+    p.write('dist/app.js.map', 'map');
+    p.write('nested/foo', 'named');
+    p.write('.venv/other.py', 'ignored');
+    assert.deepEqual(specificDiskFiles(p.root, ['dist/**', '!**/*.map']), ['dist/app.js']);
+    assert.deepEqual(specificDiskFiles(p.root, ['**/foo']), ['nested/foo']);
+    assert.deepEqual(specificDiskFiles(p.root, ['**', '!.sz/**']), []);
+  } finally {
+    p.done();
+  }
 });
 
 test("a pattern that begins with ! takes files away from its own list, so one stage can be everything but the others' work", () => {
