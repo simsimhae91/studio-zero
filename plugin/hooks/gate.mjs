@@ -79,7 +79,7 @@ function subagentStop(call) {
   }
   const agent = call.agent_id ?? null;
   // Written beside every verdict of this look, and nothing in it changes one.
-  const opened = { read: [...new Set([...record.read].map((path) => placeIn(root, path, call.cwd ?? root)))], delegated: record.delegated };
+  const opened = { runner: 'claude', began: record.began ?? new Date().toISOString(), read: [...new Set([...record.read].map((path) => placeIn(root, path, call.cwd ?? root)))], delegated: record.delegated };
   const { wrong } = recordVerdict({
     root,
     view,

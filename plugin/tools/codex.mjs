@@ -86,6 +86,17 @@ export function probeWrite(dir, { create, prefix = '.sz-codex-' }) {
   }
 }
 
+function addUsage(acc, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return acc;
+  let next = acc;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    if (!next) next = {};
+    next[key] = (next[key] ?? 0) + value;
+  }
+  return next;
+}
+
 /** Parses `codex exec --json` JSONL output into structured summary fields. */
 export function parseCodexEvents(out) {
   let failed = '';
@@ -105,11 +116,13 @@ export function parseCodexEvents(out) {
       // Not an event: codex's own words on stderr.
     }
     if (!event) loose.push(line);
-    else if (event.type === 'turn.failed') failed = String(event.error?.message ?? 'the turn failed');
-    else if (event.type === 'error') error = String(event.message ?? '');
+    else if (event.type === 'turn.failed') {
+      failed = String(event.error?.message ?? 'the turn failed');
+      usage = addUsage(usage, event.usage);
+    } else if (event.type === 'error') error = String(event.message ?? '');
     else if (event.type === 'turn.completed') {
       completed = true;
-      if (event.usage) usage = event.usage;
+      usage = addUsage(usage, event.usage);
     } else if (event.type === 'item.completed') {
       if (event.item?.type === 'agent_message' && String(event.item.text ?? '').trim() !== '') said = String(event.item.text);
       else if (event.item?.type === 'command_execution') commands += 1;

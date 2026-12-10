@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { activeJudges, filesOf, look, workFiles } from '../engine/core.mjs';
+import { parseCodexEvents } from '../tools/codex.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SZ = join(PLUGIN, 'bin', 'sz');
@@ -227,6 +228,8 @@ test('sz judge runs codex in an isolated copy with pinned model/effort, strips k
     assert.equal(row.model, 'gpt-6.2-sol');
     assert.equal(row.effort, 'medium');
     assert.equal(row.commands, 2);
+    assert.deepEqual(row.usage, { input_tokens: 100, output_tokens: 40 });
+    assert.equal(typeof row.began, 'string');
     assert.equal(row.read, undefined);
     assert.match(p.szSync('status').out, /\[codex gpt-6\.2-sol\] 직접 열어 확인했다/);
   } finally {
@@ -599,6 +602,133 @@ must:
         // already closed
       }
     }
+    p.done();
+  }
+});
+
+test('parseCodexEvents normalizes numeric usage, accumulates multiple turns, and keeps turn.failed usage', () => {
+  const events = [
+    JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 120, output_tokens: 30, bad: 'str', nan: null } }),
+    JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 80, output_tokens: 20, cached_input_tokens: 50 } }),
+    JSON.stringify({ type: 'turn.failed', error: { message: 'stopped' }, usage: { input_tokens: 10, output_tokens: 5 } }),
+  ].join('\n');
+  const parsed = parseCodexEvents(events);
+  assert.deepEqual(parsed.usage, { input_tokens: 210, output_tokens: 55, cached_input_tokens: 50 });
+  assert.equal(parsed.failed, 'stopped');
+  assert.equal(parseCodexEvents(JSON.stringify({ type: 'turn.completed', usage: { note: 'none' } })).usage, null);
+});
+
+test('re-judge injects only prior blocks findings and why, excludes noted, and skips first-time looks and asked', async () => {
+  const p = setup();
+  try {
+    const at1 = p.line('make.m2').hash;
+    // First-time look: no Re-judge focus block.
+    const first = fakeCodex(p.root, 'ok', {
+      verdict: {
+        sz: 'verdict',
+        lines: [{
+          id: 'make.m2',
+          at: at1,
+          result: 'fail',
+          why: '핵심 출력이 비어 있다',
+          findings: [
+            { weight: 'blocks', where: 'out/a.txt:1', what: '출력 누락' },
+            { weight: 'noted', where: 'out/a.txt:2', what: '사소한 여백 차이' },
+          ],
+        }],
+      },
+    });
+    assert.equal((await p.szJudge(first.bin, ['make.m2'])).code, 1);
+    assert.doesNotMatch(first.calls()[1].input, /Re-judge focus/);
+
+    // Edit file so version changes; record an intervening `cannot` so line.last is not fail.
+    p.write('out/a.txt', 'revised content');
+    const at2 = p.line('make.m2').hash;
+    p.hook('SubagentStop', {
+      agent_id: 'c-cannot',
+      agent_type: 'sz:judge',
+      stop_hook_active: false,
+      last_assistant_message: `\`\`\`json\n${JSON.stringify({ sz: 'verdict', lines: [{ id: 'make.m2', at: at2, result: 'cannot', why: '임시 오류', findings: [] }] })}\n\`\`\``,
+    });
+
+    // Re-judge still finds the most recent judge fail, attaches blocks + why + version-changed note, and omits noted.
+    const second = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m2', at: at2, result: 'pass', why: '고쳐짐', findings: [] }] },
+    });
+    assert.equal((await p.szJudge(second.bin, ['make.m2'])).code, 0);
+    const rejudgePrompt = second.calls()[1].input;
+    assert.match(rejudgePrompt, /Re-judge focus/);
+    assert.match(rejudgePrompt, /out\/a\.txt:1 — 출력 누락/);
+    assert.match(rejudgePrompt, /why: 핵심 출력이 비어 있다/);
+    assert.match(rejudgePrompt, /version changed/);
+    assert.doesNotMatch(rejudgePrompt, /사소한 여백 차이/);
+
+    // `asked` never receives Re-judge focus even after an earlier asked fail.
+    const askedAt = p.view().asked.at;
+    const askedFail = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', asked: { at: askedAt, items: [{ item: 'out/a.txt 하나', result: 'absent', where: '없음' }], saw: ['out/a.txt'] } },
+    });
+    assert.equal((await p.szJudge(askedFail.bin, ['asked'])).code, 1);
+    const askedRetry = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', asked: { at: p.view().asked.at, items: [{ item: 'out/a.txt 하나', result: 'present', where: 'out/a.txt' }], saw: ['out/a.txt'] } },
+    });
+    await p.szJudge(askedRetry.bin, ['asked']);
+    assert.doesNotMatch(askedRetry.calls()[1].input, /Re-judge focus/);
+  } finally {
+    p.done();
+  }
+});
+
+test('done-only targets default to low effort, respect explicit --effort, and still upgrade on needsHigh', async () => {
+  const p = setup();
+  try {
+    writeFileSync(join(p.project, '.sz', 'lifecycle.md'), `# t
+하나 만든다.
+runs: 없음
+
+## make
+goal: 결과물이 있다
+artifact: out/**
+must:
+- judge: 결과물을 처음 보는 사람이 쓸 수 있다
+done:
+- judge: 전후 비교가 적혀 있다
+`);
+    p.hook('UserPromptSubmit', { prompt: 'done 줄 추가' });
+    assert.equal(p.szSync('answer', 'yes', 'musts').code, 0);
+
+    const at = p.line('make.d1').hash;
+    const lowCodex = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.d1', at, result: 'pass', why: '관찰 완료', findings: [] }] },
+    });
+    assert.equal((await p.szJudge(lowCodex.bin, ['make.d1'])).code, 0);
+    assert.ok(lowCodex.calls()[1].args.includes('model_reasoning_effort="low"'));
+    assert.equal(p.ledger().findLast((r) => r.id === 'make.d1').effort, 'low');
+
+    // Explicit --effort medium overrides low default on done line.
+    p.write('out/a.txt', 'updated for medium');
+    const at2 = p.line('make.d1').hash;
+    const medCodex = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.d1', at: at2, result: 'pass', why: 'medium 확인', findings: [] }] },
+    });
+    assert.equal((await p.szJudge(medCodex.bin, ['make.d1', '--effort', 'medium'])).code, 0);
+    assert.ok(medCodex.calls()[1].args.includes('model_reasoning_effort="medium"'));
+    assert.equal(p.ledger().findLast((r) => r.id === 'make.d1').effort, 'medium');
+
+    // Mixed must + done defaults to medium (not low).
+    p.write('out/a.txt', 'updated for mixed');
+    const mixCodex = fakeCodex(p.root, 'ok', {
+      verdict: {
+        sz: 'verdict',
+        lines: [
+          { id: 'make.m1', at: p.line('make.m1').hash, result: 'pass', why: 'ok', findings: [] },
+          { id: 'make.d1', at: p.line('make.d1').hash, result: 'pass', why: 'ok', findings: [] },
+        ],
+      },
+    });
+    assert.equal((await p.szJudge(mixCodex.bin, ['make.m1', 'make.d1'])).code, 0);
+    assert.ok(mixCodex.calls()[1].args.includes('model_reasoning_effort="medium"'));
+  } finally {
     p.done();
   }
 });

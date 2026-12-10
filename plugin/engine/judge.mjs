@@ -19,15 +19,23 @@ const JUDGE_MD_PATH = join(HERE, '..', 'agents', 'judge.md');
 
 export const DEFAULT_RUNNER = 'codex';
 export const DEFAULT_MODEL = 'gpt-6.2-sol';
+export const LOW_EFFORT = 'low';
 export const DEFAULT_EFFORT = 'medium';
 export const HIGH_EFFORT = 'high';
 const RUNNERS = ['codex'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const TIMEOUT_MS = 900_000;
 const OUTPUT_LIMIT = 2_000_000;
+// Re-judge attachment caps: where/what/why match core.mjs (`foundRows` 200/600, `because` 160);
+// per-line and total item caps bound prompt size when bundling multiple lines.
+const REJUDGE_WHERE_MAX = 200;
+const REJUDGE_WHAT_MAX = 600;
+const REJUDGE_WHY_MAX = 160;
+const REJUDGE_LINE_BLOCKS_MAX = 10;
+const REJUDGE_TOTAL_BLOCKS_MAX = 20;
 
 const USAGE = `쓰는 법: sz judge [<id> …] [--with codex] [--model <모델>] [--effort low|medium|high|xhigh]
-  기본값: --with ${DEFAULT_RUNNER} --model ${DEFAULT_MODEL} --effort ${DEFAULT_EFFORT} (asked 와 주인이 다시 보라고 한 capped 줄은 자동 ${HIGH_EFFORT})
+  기본값: --with ${DEFAULT_RUNNER} --model ${DEFAULT_MODEL} --effort ${DEFAULT_EFFORT} (done: 권장 줄은 자동 ${LOW_EFFORT}, asked 와 주인이 다시 보라고 한 capped 줄은 자동 ${HIGH_EFFORT})
   프로젝트의 임시 사본(APFS copy-on-write)에서 독립 판정자를 실행하고 결과를 원본 장부에 적는다.
   유저의 ~/.codex/config.toml 은 읽지 않으며 ChatGPT 구독 로그인으로만 실행한다(샌드박스 밖 실행 필요).
   종료 코드: 0 판정 통과(또는 할 줄 없음), 1 통과 못 함·실패, 2 인자 오류·거절, 3 명령 샌드박스에 막힘`;
@@ -127,13 +135,80 @@ function makeCopy(root, env) {
   return { stage, copyDir, scratchDir, lastMsgFile: join(stage, 'last.md') };
 }
 
-function promptFor(ids) {
+const clip = (text, max) => {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+function priorFailSection(ids, view) {
+  if (!view || !Array.isArray(view.records) || !Array.isArray(view.lines)) return null;
+  const started = view.records.findLastIndex((record) => record.type === 'start');
+  const ours = started >= 0 ? view.records.slice(started) : view.records;
+  const entries = [];
+  for (const id of ids) {
+    if (id === ASKED.id) continue;
+    const line = view.lines.find((one) => one.id === id);
+    if (!line) continue;
+    const fail = ours.findLast((record) => record.type === 'result' && record.key === line.key && record.by === 'judge' && record.result === 'fail');
+    if (!fail) continue;
+    const allBlocks = Array.isArray(fail.findings) ? fail.findings.filter((one) => one?.weight === 'blocks') : [];
+    if (allBlocks.length === 0) continue;
+    const kept = allBlocks.slice(-REJUDGE_LINE_BLOCKS_MAX);
+    entries.push({
+      id: line.id,
+      failHash: String(fail.hash ?? ''),
+      currentHash: String(line.hash ?? ''),
+      t: String(fail.t ?? ''),
+      why: clip(fail.why, REJUDGE_WHY_MAX),
+      blocks: kept,
+      dropped: allBlocks.length - kept.length,
+    });
+  }
+  if (entries.length === 0) return null;
+
+  // Trim oldest findings first when combined count across bundled lines exceeds the total cap.
+  let total = entries.reduce((sum, entry) => sum + entry.blocks.length, 0);
+  if (total > REJUDGE_TOTAL_BLOCKS_MAX) {
+    const byAge = [...entries].sort((a, b) => a.t.localeCompare(b.t));
+    for (const entry of byAge) {
+      if (total <= REJUDGE_TOTAL_BLOCKS_MAX) break;
+      const cut = Math.min(entry.blocks.length, total - REJUDGE_TOTAL_BLOCKS_MAX);
+      entry.blocks = entry.blocks.slice(cut);
+      entry.dropped += cut;
+      total -= cut;
+    }
+  }
+  const visible = entries.filter((entry) => entry.blocks.length > 0);
+  if (visible.length === 0) return null;
+
+  const lines = [
+    'Re-judge focus (most recent prior judge fail per target line):',
+    'First verify whether every prior `blocks` finding listed below is resolved and check for any new defect introduced by this revision. Do not run a broad unrelated scan for new edge cases on these lines.',
+  ];
+  for (const entry of visible) {
+    const versionNote = entry.failHash !== entry.currentHash
+      ? `prior fail @${entry.failHash}, current @${entry.currentHash} — version changed: first verify whether each finding still applies to the current version`
+      : `prior fail @${entry.failHash}, same version`;
+    lines.push(`- ${entry.id} (${versionNote})`);
+    if (entry.why) lines.push(`  why: ${entry.why}`);
+    if (entry.dropped > 0) lines.push(`  (${entry.dropped} older blocking finding(s) omitted; run \`sz status\` for the full list)`);
+    for (const one of entry.blocks) {
+      const place = one.where ? `${clip(one.where, REJUDGE_WHERE_MAX)} — ` : '';
+      lines.push(`  - ${place}${clip(one.what, REJUDGE_WHAT_MAX)}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function promptFor(ids, view) {
   const body = readFileSync(JUDGE_MD_PATH, 'utf8').replace(/^---[\s\S]*?---\r?\n/, '').trim();
   const label = ids.length === 1 ? 'this line id' : 'these line ids';
+  const focus = priorFailSection(ids, view);
   return [
     body,
     '---',
     `Look at ${label} only: ${ids.join(', ')}`,
+    ...(focus ? [focus] : []),
     'You are already running inside an isolated disposable copy of the project; nothing you write here changes the real project, so do not copy the whole project again. Put any extra scratch files, screenshots, or notes under `$TMPDIR` (never hardcoded `/tmp` or `/private/tmp`); everything under this run directory is removed automatically when you finish.',
   ].join('\n\n') + '\n';
 }
@@ -229,14 +304,14 @@ export async function judge(argv, env = process.env) {
       warn(`sz judge: ${err.message}`);
       return 1;
     }
-    const effort = ask.effort ?? (needsHigh(view, targets) ? HIGH_EFFORT : DEFAULT_EFFORT);
+    const effort = ask.effort ?? (needsHigh(view, targets) ? HIGH_EFFORT : targets.every((line) => line.force === 'done') ? LOW_EFFORT : DEFAULT_EFFORT);
     removeCopy = () => rmSync(staged.stage, { recursive: true, force: true });
     const cleanup = () => {
       removeCopy();
       marker.remove();
     };
     const targetIds = targets.map((line) => line.id);
-    const prompt = promptFor(targetIds);
+    const prompt = promptFor(targetIds, view);
     const began = new Date().toISOString();
     const started = Date.now();
     let ran;
@@ -305,7 +380,7 @@ export async function judge(argv, env = process.env) {
       began,
       agent: null,
       from: null,
-      extra: { runner: ask.runner, model: ask.model, effort, commands: events.commands },
+      extra: { runner: ask.runner, model: ask.model, effort, began, commands: events.commands, ...(events.usage ? { usage: events.usage } : {}) },
       allowOdd: false,
       allowEmptyFail: false,
       includeAgent: false,
