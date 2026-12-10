@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ASKED, findRoot, judgeTargets, look, renderDone, renderLeft, renderStatus, startJudgeMarker, append } from './core.mjs';
+import { notifyCapped, retryUnnotifiedCapped } from './notify.mjs';
 import { readVerdict, recordVerdict } from './verdict.mjs';
 import { CODEX_FORCED, CODEX_LOGIN_RE, codexBin, codexHome, codexLogin, codexWords, parseCodexEvents, probeWrite, runCodex, withoutKeys } from '../tools/codex.mjs';
 
@@ -240,6 +241,7 @@ export async function judge(argv, env = process.env) {
     say(renderLeft(view));
     return 1;
   }
+  await retryUnnotifiedCapped(root, view, env);
 
   const named = [];
   for (const id of ask.ids) {
@@ -373,7 +375,7 @@ export async function judge(argv, env = process.env) {
       warn('sz judge: 판정이 도는 동안 일이 닫혔다. 장부에 적지 않았다.');
       return 1;
     }
-    const { recorded, wrong } = recordVerdict({
+    const { recorded, wrong, newlyCapped } = recordVerdict({
       root,
       view: fresh,
       verdict,
@@ -402,6 +404,7 @@ export async function judge(argv, env = process.env) {
     }
 
     const after = look(root);
+    if (newlyCapped.length > 0) await notifyCapped(root, after, newlyCapped, env);
     if (after.status === 'done') {
       append(root, { type: 'done' });
       say(renderDone(after));

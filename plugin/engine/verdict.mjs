@@ -3,7 +3,7 @@
 // finding always overrules `pass`, a verdict of an earlier version is marked `late` and never passes the current
 // one, and a line that has reached its look cap waits for the owner.
 
-import { ASKED, WEIGHTS, append, hashOf, workFiles } from './core.mjs';
+import { ASKED, WEIGHTS, append, failedVersions, hashOf, workFiles } from './core.mjs';
 
 /** The last ```json block of a message that says it is a verdict. */
 export function readVerdict(message) {
@@ -65,6 +65,9 @@ export function recordVerdict({ root, view, verdict, began = null, agent = null,
   const waits = (line) => line.capped && !(began && line.heldSince && began < line.heldSince);
   const odd = [];
   const recorded = [];
+  const newlyCapped = [];
+  const currentRecords = [...view.records];
+  const reachedFor = (key) => failedVersions(currentRecords, key, currentRecords.filter((record) => record.type === 'result' && record.key === key)).reached;
   const meta = { ...(includeAgent || agent !== null ? { agent } : {}), ...(from !== null ? { from } : {}), ...extra };
 
   for (const given of Array.isArray(verdict.lines) ? verdict.lines : []) {
@@ -92,9 +95,15 @@ export function recordVerdict({ root, view, verdict, began = null, agent = null,
       continue;
     }
     if (said(line.key, hash, result, findings)) continue;
+    const beforeReached = reachedFor(line.key);
     // A verdict of a version the line is no longer at is marked so: it may count as a look, never as the line passing.
     const row = append(root, { type: 'result', key: line.key, id: line.id, kind: 'judge', result, hash, by: 'judge', why: String(given.why ?? ''), ...(findings ? { findings } : {}), ...(result !== given.result ? { gave: given.result } : {}), ...(hash !== line.hash ? { late: true } : {}), ...meta });
     recorded.push(row);
+    currentRecords.push(row);
+    const afterReached = reachedFor(line.key);
+    if (afterReached > beforeReached && line.blocks === true) {
+      newlyCapped.push({ id: line.id, key: line.key, hash: line.hash, beforeReached, afterReached });
+    }
   }
 
   const asked = verdict.asked;
@@ -111,8 +120,14 @@ export function recordVerdict({ root, view, verdict, began = null, agent = null,
     const hash = named === view.asked.at ? `${view.asked.wordsHash}.${hashOf(root, workFiles(root, view.life, saw))}` : named;
     const why = items.length === 0 ? '판정자가 맡긴 일을 하나도 적지 않았다' : items.filter((item) => item.result !== 'present').map((item) => `${item.result}: ${item.item}`).join(' / ');
     if (!said(ASKED.key, hash, result, items)) {
+      const beforeReached = reachedFor(ASKED.key);
       const row = append(root, { type: 'result', key: ASKED.key, id: ASKED.id, kind: 'judge', result, hash, by: 'judge', why, items, saw, ...(named !== view.asked.at ? { late: true } : {}), ...meta });
       recorded.push(row);
+      currentRecords.push(row);
+      const afterReached = reachedFor(ASKED.key);
+      if (afterReached > beforeReached && view.asked.blocks === true) {
+        newlyCapped.push({ id: ASKED.id, key: ASKED.key, hash: view.asked.at, beforeReached, afterReached });
+      }
     }
   }
 
@@ -121,5 +136,5 @@ export function recordVerdict({ root, view, verdict, began = null, agent = null,
   if (nothing.length > 0) wrong.push(`통과 못 함(fail)으로 적은 줄 가운데 findings 에 막는 것(weight "blocks")이 하나도 없는 것이 있다: ${nothing.join(', ')}. 막는 것이 있으면 그것을 적고, 없으면 그 줄은 pass 다. 이 줄은 아직 적지 않았다.`);
   if (odd.length > 0) wrong.push(`findings 에 읽을 수 없는 항목이 있는 줄이 있다: ${odd.join(', ')}. 항목은 {"weight":"blocks|noted","where":"…","what":"…"} 모양이고, 찾은 것이 없으면 빈 목록이다. 이 줄은 아직 적지 않았다.`);
   if (held.length > 0) wrong.push(`주인의 말을 기다리는 줄에 대한 판정은 적지 않았다: ${held.join(', ')}. 더 볼지는 주인이 정한다. 그 줄은 판정에서 뺀다.`);
-  return { recorded, wrong, unknown, nothing, odd, held };
+  return { recorded, wrong, unknown, nothing, odd, held, newlyCapped };
 }

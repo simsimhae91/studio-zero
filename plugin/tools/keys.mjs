@@ -17,10 +17,12 @@
 // session's command sandbox: run it outside) · 2 a fault of this tool itself.
 
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { constants } from 'node:os';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-class KeysError extends Error {
+export class KeysError extends Error {
   /** code: 1 refused, missing or failed; 3 could not reach the Keychain or act on it. */
   constructor(message, code = 1) {
     super(message);
@@ -50,6 +52,10 @@ const KNOWN = [
   ['data/data-go-kr/service-key', '공공데이터포털(data.go.kr) 일반 인증키'],
   ['model/anthropic/api-key', 'Anthropic(Claude Console) API 키. 호출마다 주인 계정에 청구'],
   ['model/openai/api-key', 'OpenAI API 키. 호출마다 주인 계정에 청구'],
+  ['notify/ntfy/server', 'ntfy 알림: 서버 주소(생략 시 https://ntfy.sh)'],
+  ['notify/ntfy/topic', 'ntfy 알림: 5회 실패 알림을 보낼 발신 토픽. 추측할 수 없는 고엔트로피 랜덤 문자열 권장(예: openssl rand -hex 16). 구독자는 본문 nonce 로 yes/no 위조 가능'],
+  ['notify/ntfy/reply-topic', 'ntfy 알림: 주인의 yes/no 답을 받을 수신 전용 토픽(발신 토픽과 분리, 공용 ntfy.sh 사용 시 openssl rand -hex 16 같은 고엔트로피 랜덤 문자열 권장)'],
+  ['notify/ntfy/token', 'ntfy 알림: Bearer 인증 토큰(선택, 셀프호스트·인증 서버 보호용)'],
 ];
 const describe = (id) => KNOWN.find(([known]) => known === id)?.[1] ?? null;
 
@@ -91,7 +97,7 @@ function checkId(id) {
 }
 
 /** One call to `security`. Never throws: a failure to start comes back as `failed`. */
-function security(env, args, input = '') {
+function security(env, args, input = '', timeoutMs = TIMEOUT_MS) {
   return new Promise((done) => {
     let child;
     try {
@@ -105,7 +111,7 @@ function security(env, args, input = '') {
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       done({ code: null, stdout: '', stderr, timedOut: true });
-    }, TIMEOUT_MS);
+    }, timeoutMs);
     child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
     child.once('error', (err) => {
@@ -122,8 +128,8 @@ function security(env, args, input = '') {
 }
 
 /** Why the Keychain could not be reached. Only what `security` said on stderr is quoted, never its stdout. */
-function unreachable(res, what) {
-  if (res.timedOut) return new KeysError(`${what}: 키체인이 ${TIMEOUT_MS / 1000}초 안에 답하지 않았습니다. 키체인 접근을 묻는 창이 떠 있으면 허용을 누르고 다시 실행하세요.`, 3);
+function unreachable(res, what, timeoutMs = TIMEOUT_MS) {
+  if (res.timedOut) return new KeysError(`${what}: 키체인이 ${timeoutMs / 1000}초 안에 답하지 않았습니다. 키체인 접근을 묻는 창이 떠 있으면 허용을 누르고 다시 실행하세요.`, 3);
   const said = res.failed ? `${securityBin(process.env)} 를 실행하지 못함: ${res.failed.code ?? res.failed.message}` : `security 종료 코드 ${res.code}: ${firstLine(res.stderr) || '설명 없음'}`;
   const refused = (res.failed && ['EPERM', 'EACCES'].includes(res.failed.code)) || REFUSED.test(res.stderr);
   return new KeysError(
@@ -141,13 +147,19 @@ async function has(env, id) {
 }
 
 /** The value, or null when the Keychain has no such item. */
-async function read(env, id) {
-  const res = await security(env, ['find-generic-password', '-s', SERVICE, '-a', id, '-w']);
+async function read(env, id, timeoutMs = TIMEOUT_MS) {
+  const res = await security(env, ['find-generic-password', '-s', SERVICE, '-a', id, '-w'], '', timeoutMs);
   if (res.code === NOT_FOUND) return null;
-  if (res.code !== 0) throw unreachable(res, `${id} 를 읽지 못했습니다`);
+  if (res.code !== 0) throw unreachable(res, `${id} 를 읽지 못했습니다`, timeoutMs);
   const line = res.stdout.trimEnd();
   if (!line.startsWith(ENVELOPE)) throw new KeysError(`실패: 키체인의 ${id} 항목은 sz 가 넣은 형식(${ENVELOPE})이 아닙니다. 주인이 ${storeLine(id)} 로 다시 넣어야 합니다.`);
   return Buffer.from(line.slice(ENVELOPE.length), 'base64').toString('utf8');
+}
+
+/** Reads a single key from the Keychain using the sz1 envelope format and optional timeout. */
+export async function readKey(env, id, timeoutMs = TIMEOUT_MS) {
+  checkId(id);
+  return read(env, id, timeoutMs);
 }
 
 /**
@@ -314,13 +326,26 @@ async function main(argv, env) {
   return done.code;
 }
 
-// exitCode, not exit(): stdout to a pipe is written asynchronously on macOS and would be cut short.
-main(process.argv.slice(2), process.env).then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (err) => {
-    process.stderr.write(err instanceof KeysError ? `sz-keys: ${err.message}\n` : `sz-keys: 이 도구의 오류입니다: ${err?.stack ?? String(err)}\n`);
-    process.exitCode = err instanceof KeysError ? err.code : 2;
-  },
-);
+function safeReal(path) {
+  try {
+    return realpathSync(resolve(path));
+  } catch {
+    return resolve(path);
+  }
+}
+
+const invoked = process.argv[1] ? safeReal(process.argv[1]) : '';
+const selfPath = safeReal(fileURLToPath(import.meta.url));
+const binPath = safeReal(fileURLToPath(new URL('../bin/sz-keys', import.meta.url)));
+if (invoked === selfPath || invoked === binPath) {
+  // exitCode, not exit(): stdout to a pipe is written asynchronously on macOS and would be cut short.
+  main(process.argv.slice(2), process.env).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (err) => {
+      process.stderr.write(err instanceof KeysError ? `sz-keys: ${err.message}\n` : `sz-keys: 이 도구의 오류입니다: ${err?.stack ?? String(err)}\n`);
+      process.exitCode = err instanceof KeysError ? err.code : 2;
+    },
+  );
+}

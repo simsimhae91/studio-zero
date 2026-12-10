@@ -13,6 +13,7 @@
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, activeJudges, append, circlingFor, circlingWords, findRoot, heardFile, heardOf, judgeTargets, lastAssistantContext, look, openWork, placeIn, renderLeft, renderStatus, stopFingerprint } from '../engine/core.mjs';
+import { notifyCapped, retryUnnotifiedCapped } from '../engine/notify.mjs';
 import { VERDICT_SHAPE, readVerdict, recordVerdict } from '../engine/verdict.mjs';
 
 export { readVerdict };
@@ -53,12 +54,13 @@ function sessionStart(call) {
   reply({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${renderStatus(view)}\n\n(sz 가 이 폴더의 진행 중인 일을 알려 준 것이다. \`sz status\` 가 같은 것을 다시 보여 준다.)` } });
 }
 
-function subagentStop(call) {
+async function subagentStop(call) {
   if (!/^sz:judge$/.test(String(call.agent_type ?? ''))) return;
   const root = findRoot(call.cwd ?? process.cwd());
   if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
+  await retryUnnotifiedCapped(root, view, process.env);
   // The judge's report is its last message, or, where the harness has an agent hand its report back by a tool call
   // (it does under auto permission mode), what it handed back.
   const record = recordOf(call.agent_transcript_path);
@@ -80,7 +82,7 @@ function subagentStop(call) {
   const agent = call.agent_id ?? null;
   // Written beside every verdict of this look, and nothing in it changes one.
   const opened = { runner: 'claude', began: record.began ?? new Date().toISOString(), read: [...new Set([...record.read].map((path) => placeIn(root, path, call.cwd ?? root)))], delegated: record.delegated };
-  const { wrong } = recordVerdict({
+  const { wrong, newlyCapped } = recordVerdict({
     root,
     view,
     verdict,
@@ -92,6 +94,7 @@ function subagentStop(call) {
     allowEmptyFail: Boolean(call.stop_hook_active),
     includeAgent: true,
   });
+  if (newlyCapped.length > 0) await notifyCapped(root, look(root), newlyCapped, process.env);
   if (wrong.length > 0 && !call.stop_hook_active) return reply({ decision: 'block', reason: `sz: ${wrong.join('\n')}` });
   if (drift) reply({ systemMessage: 'sz: 판정은 기록했지만 트랜스크립트에서 열람·위임 기록을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.' });
 }
@@ -261,7 +264,7 @@ async function main() {
   if (event === 'UserPromptSubmit') heard(call);
   else if (event === 'SessionStart') sessionStart(call);
   else if (event === 'PreToolUse') launch(call);
-  else if (event === 'SubagentStop') subagentStop(call);
+  else if (event === 'SubagentStop') await subagentStop(call);
   else if (event === 'Stop') stop(call);
 }
 

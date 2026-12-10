@@ -52,7 +52,7 @@ test("guard-paid-image refuses the per-image API inside a project of the owner's
   rmSync(root, { recursive: true, force: true });
 });
 
-test('guard-others refuses shell chaining, redirection, or substitution on sz judge lines', () => {
+test('guard-others refuses shell chaining, redirection, or substitution on sz judge and sz wait lines', () => {
   for (const command of [
     'sz judge make.m1; rm -rf ~',
     'sz judge; id',
@@ -65,6 +65,13 @@ test('guard-others refuses shell chaining, redirection, or substitution on sz ju
     'sz judge make.m1 > /tmp/out',
     'sz judge make.m1 < /tmp/in',
     'sz judge make.m1\nid',
+    'sz wait make.m1; rm -rf ~',
+    'sz wait --once && id',
+    'sz wait | tee wait.log',
+    'sz wait $(id)',
+    'sz wait `id`',
+    'sz wait make.m1 > /tmp/out',
+    'sz wait make.m1\nid',
   ]) {
     const refused = guard('guard-others', bash(command));
     assert.equal(refused.code, 2, command);
@@ -76,6 +83,10 @@ test('guard-others refuses shell chaining, redirection, or substitution on sz ju
     'sz judge make.m1 make.m2 --effort high --model gpt-6.2-sol',
     'sz judge asked --with codex --effort high',
     'sz judge --help',
+    'sz wait',
+    'sz wait make.m1',
+    'sz wait make.m1 --timeout 600 --once',
+    'sz wait --help',
   ]) {
     assert.equal(guard('guard-others', bash(command)).code, 0, command);
   }

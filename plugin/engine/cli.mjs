@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ASKED, LATER, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, heardIn, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, validContext, versionOf } from './core.mjs';
 import { judge } from './judge.mjs';
+import { wait } from './notify.mjs';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'lifecycles');
 const say = (text) => process.stdout.write(`${text}\n`);
@@ -237,6 +238,7 @@ if (command === 'start') start(rest[0]);
 else if (command === 'status') status();
 else if (command === 'gate') gate(rest);
 else if (command === 'judge') process.exitCode = await judge(rest);
+else if (command === 'wait') process.exitCode = await wait(rest, { closeIfDone });
 else if (command === 'answer') answer(rest[0], rest.slice(1));
 else if (command === 'heard') heard(rest);
 else if (command === 'list') list();
@@ -247,6 +249,7 @@ else {
   status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
   gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
   judge [<id> …]       임시 사본에서 독립 판정자(codex)를 돌려 결과를 장부에 적는다 (--model, --effort)
+  wait [<id> …]        5회 실패 알림이 나간 막는 judge 줄의 ntfy 답장을 받아 장부에 반영한다 (--timeout, --once; 샌드박스 밖)
   answer yes|no [<id>] 주인이 친 말을 묻는 줄에 붙인다. 여러 번 보고도 통과하지 못했거나 확인하지 못했거나 이전에 주인이 넘긴 judge 줄에는 yes 가 넘김, no 가 더 봄이다
   heard <세션 기록…>   sz 를 시작하기 전에 주인이 이 폴더에서 친 말을 Claude Code 의 세션 기록(.jsonl)에서 장부로 가져온다`);
   if (command && command !== 'help' && command !== '--help') process.exit(2);

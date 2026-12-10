@@ -11,11 +11,14 @@ import { readCommand, runs, START } from './shell.mjs';
 const command = await readCommand();
 if (command === null) process.exit(0);
 
-// `sz judge` may be exempted from the command sandbox so Codex can run in an isolated copy. Allowing shell chaining,
-// redirection, or command substitution on a `sz judge` line would let arbitrary commands ride outside the sandbox.
-if (/^\s*sz\s+judge\b/.test(command) && (/[;|&<>`\r\n]/.test(command) || /\$\(/.test(command))) {
+// `sz judge` and `sz wait` may be exempted from the command sandbox. Allowing shell chaining,
+// redirection, or command substitution on those lines would let arbitrary commands ride outside the sandbox.
+const standalone = /^\s*sz\s+(judge|wait)\b/.exec(command);
+if (standalone && (/[;|&<>`\r\n]/.test(command) || /\$\(/.test(command))) {
+  const sub = standalone[1];
+  const flags = sub === 'judge' ? '--with, --model, --effort, --help' : '--timeout, --once, --help';
   process.stderr.write(
-    '`sz judge` must run as a standalone command with only line ids and its own flags (--with, --model, --effort, --help): no shell chaining, redirection, or command substitution (`;`, `|`, `&`, `>`, `<`, `$(`, backticks, newlines).\nRun `sz judge <id>…` by itself.\n',
+    `\`sz ${sub}\` must run as a standalone command with only line ids and its own flags (${flags}): no shell chaining, redirection, or command substitution (\`;\`, \`|\`, \`&\`, \`>\`, \`<\`, \`$(\`, backticks, newlines).\nRun \`sz ${sub} <id>…\` by itself.\n`,
   );
   process.exit(2);
 }

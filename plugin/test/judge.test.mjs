@@ -105,6 +105,7 @@ function setup() {
     CLAUDE_CODE_SESSION_ID: session,
     CODEX_HOME: dirs.codexHome,
     SZ_JUDGE_TMPDIR: dirs.stageTmp,
+    SZ_NTFY_DISABLE: '1',
   };
   const here = {
     ...dirs,

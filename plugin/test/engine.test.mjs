@@ -22,7 +22,7 @@ function project(lifecycle) {
   const heard = join(root, '.heard');
   const running = join(root, '.running');
   const session = 'test-session';
-  const env = { ...process.env, SZ_HEARD_DIR: heard, SZ_RUN_DIR: running, CLAUDE_CODE_SESSION_ID: session };
+  const env = { ...process.env, SZ_HEARD_DIR: heard, SZ_RUN_DIR: running, CLAUDE_CODE_SESSION_ID: session, SZ_NTFY_DISABLE: '1' };
   const here = {
     root,
     write(path, text) {
