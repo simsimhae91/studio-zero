@@ -301,7 +301,8 @@ test('1. 4 fails send 0 alerts, 5th fail sends 1 alert with 8-char hex nonce and
     await p.failHook('make.m1', 5);
     assert.equal(ntfy.posts.length, 1);
     const post = ntfy.posts[0];
-    assert.equal(post.path, '/sz-alerts-rand-a1b2');
+    assert.equal(post.path, '/');
+    assert.equal(post.body.topic, 'sz-alerts-rand-a1b2');
     assert.match(post.body.title, /\[sz\] demo · make\.m1 5회 실패/);
     assert.match(post.body.message, /out\/a\.txt:5 — 문제 5/);
     assert.equal(post.body.actions.length, 2);

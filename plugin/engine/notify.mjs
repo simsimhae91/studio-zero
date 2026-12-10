@@ -129,15 +129,15 @@ function formatAlertBody(line, hash, nonce) {
 }
 
 async function publishNtfy(config, payload) {
-  const url = `${config.server}/${encodeURIComponent(config.topic)}`;
+  const url = `${config.server}/`;
   const headers = {
-    'Content-Type': 'application/json',
+    'Content-Type': 'application/json; charset=utf-8',
     ...(config.token ? { Authorization: `Bearer ${config.token}` } : {}),
   };
   return fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ topic: config.topic, ...payload }),
     signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
   });
 }
@@ -175,6 +175,7 @@ export async function notifyCapped(root, view, candidates, env = process.env) {
               url: `${config.server}/${encodeURIComponent(config.replyTopic)}`,
               method: 'POST',
               body: `${nonce} yes`,
+              clear: true,
             },
             {
               action: 'http',
@@ -182,6 +183,7 @@ export async function notifyCapped(root, view, candidates, env = process.env) {
               url: `${config.server}/${encodeURIComponent(config.replyTopic)}`,
               method: 'POST',
               body: `${nonce} no`,
+              clear: true,
             },
           ],
         } : {}),
