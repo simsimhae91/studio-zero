@@ -60,6 +60,14 @@ test('a procedure that makes something to sell has dive, prototype, spec and bui
   for (const name of MAKING.slice(1)) assert.deepEqual(common(name), first, `${name}.md`);
 });
 
+test('code lifecycle keeps spike, spec and build stages and points every stage at refs/code.md', () => {
+  const life = read('code');
+  assert.deepEqual(life.stages.map((stage) => stage.id), ['spike', 'spec', 'build']);
+  for (const stage of life.stages) {
+    assert.ok(stage.refs.includes('refs/code.md'), `code.md, ${stage.id}: missing refs/code.md`);
+  }
+});
+
 test('no line on the shelf gives examples', () => {
   // A list in brackets, or "for example", narrows what the line looks at to what it names. A bracket that holds a
   // path (the one page a stage keeps) is not a list.

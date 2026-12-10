@@ -17,8 +17,8 @@ claude --plugin-dir <이 저장소>/plugin
 |---|---|
 | `plugin/engine/`, `plugin/bin/sz` | 엔진. 절차 파일과 기록과 지금 파일에서 무엇이 완료를 막는지와 반복 실패(정체)를 계산한다. 분야의 말은 없다 |
 | `plugin/hooks/` | 훅 하나(`gate.mjs`: 주인의 말 받아 적기, 판정과 실제 연 파일 기록, 멈출 때 남은 것 돌려주기)와 가드 셋 |
-| `plugin/skills/run/`, `plugin/agents/judge.md` | 세션이 절차를 따르는 법(11개 선반 진입 표), 만들지 않은 눈 |
-| `plugin/lifecycles/` | 절차 열한 개, 형식 문서, 날짜가 붙은 사실(`refs/`, 코드 작업 시 `refs/code.md`) |
+| `plugin/skills/run/`, `plugin/agents/judge.md` | 세션이 절차를 따르는 법(12개 선반 진입 표), 만들지 않은 눈 |
+| `plugin/lifecycles/` | 절차 열두 개, 형식 문서, 날짜가 붙은 사실(`refs/`, 코드 작업 시 `refs/code.md`) |
 | `plugin/tools/`, `plugin/bin/sz-*` | 꺼내 쓰는 도구: 레퍼런스 창고, 프레임 분석, 구독으로 그림 만들기(`--style-ref`), 저장된 키 넘기기, 로그인 중계 |
 | `plugin/eval/` | 장부 읽기 전용 집계(`stats.mjs`: 여러 프로젝트의 판정·`late`·`looks≥5`·정체·열람 기록 확인) |
 | `plugin/test/` | `node --test "plugin/test/*.test.mjs"` (엔진·가드·도구·라우팅·정체·무게 상한 시험) |

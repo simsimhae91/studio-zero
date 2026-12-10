@@ -24,6 +24,6 @@ test('the run skill routes to every lifecycle on the shelf, and only to those', 
   const section = SKILL.slice(SKILL.indexOf('## Which way in'), SKILL.indexOf('\n## ', SKILL.indexOf('## Which way in') + 1));
   const rows = section.split('\n').filter((row) => row.startsWith('|') && !/^\|\s*-/.test(row)).slice(1);
   const named = rows.flatMap((row) => [...row.split('|').at(-2).matchAll(/`([^`]+)`/g)].map((found) => found[1])).sort();
-  assert.equal(shelf.length, 11);
+  assert.equal(shelf.length, 12);
   assert.deepEqual(named, shelf);
 });
