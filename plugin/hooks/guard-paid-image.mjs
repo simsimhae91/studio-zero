@@ -34,7 +34,7 @@ try {
 
 process.stderr.write(`Not called: this tool bills the owner's OpenAI API key for each image it makes. In this project pictures are made only on the subscription the owner already pays for (codex signed in with ChatGPT), never through an API that bills per image.
 Make it on the subscription, started in the background (one picture takes one to three minutes) while you go on working:
-  sz-image make --prompt "<what it shows and what it is for>" --out <path>.png [--size WxH]
+  sz-image make --prompt "<what it shows and what it is for>" --out <path>.png [--size WxH] [--edit <img>] [--subject-ref <img>] [--style-ref <img>] [--allow-text] [--transparent]
 codex keeps what it makes in ~/.codex, so run it outside the session's command sandbox. If the owner asked for exactly this tool, they set SZ_PAID_IMAGES=1 themselves.
 `);
 process.exit(2);
