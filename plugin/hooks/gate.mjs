@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, activeJudges, append, circlingFor, circlingWords, findRoot, heardFile, heardOf, judgeTargets, lastAssistantContext, look, openWork, placeIn, renderLeft, renderStatus, stopFingerprint } from '../engine/core.mjs';
+import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, STALL_TELLS, activeJudges, append, circlingFor, circlingWords, findRoot, heardFile, heardOf, judgeTargets, lastAssistantContext, look, openWork, placeIn, renderLeft, renderStatus, stopFingerprint } from '../engine/core.mjs';
 import { notifyCapped, retryUnnotifiedCapped } from '../engine/notify.mjs';
 import { VERDICT_SHAPE, readVerdict, recordVerdict } from '../engine/verdict.mjs';
 
@@ -215,19 +215,22 @@ function stop(call) {
   const held = heldLines.length > 0;
   const going = uncovered.length > 0;
   const { sig, at } = running.length > 0 ? stopFingerprint(uncovered, heldLines) : { sig: view.sig, at: view.at };
+  const started = view.records.findLastIndex((record) => record.type === 'start');
+  const ours = started >= 0 ? view.records.slice(started) : [];
+  const circling = running.length > 0 ? circlingFor(ours, sig) : view.circling;
   if (going || held) {
     // A list is said once. A session that still stops after it is let go, and nothing is written as passed.
     const fresh = view.told?.sig !== sig;
+    // Once circling was already reported for this list (tells > STALL_TELLS with no pass between), further file
+    // changes under the same list no longer re-block the session.
+    const alreadyCircled = Boolean(circling && circling.tells > STALL_TELLS);
     // The same list over work that has changed since: the session may have finished what a line is about with nobody
     // looking, and a hook that had already spoken would stay silent at the one stop that matters. It is asked once,
     // shortly. Not twice in a row: while something else keeps writing, a session that waits is not held each time
     // it says so. A telling that kept no version (an older engine's) is left as it was.
-    const moved = going && !fresh && view.told.at != null && view.told.at !== at && !(call.stop_hook_active && view.told.again);
+    const moved = going && !fresh && !alreadyCircled && view.told.at != null && view.told.at !== at && !(call.stop_hook_active && view.told.again);
     if (fresh || moved) {
       append(root, { type: 'told', sig, at, ...(moved ? { again: true } : {}) });
-      const started = view.records.findLastIndex((record) => record.type === 'start');
-      const ours = started >= 0 ? view.records.slice(started) : [];
-      const circling = running.length > 0 ? circlingFor(ours, sig) : view.circling;
       const shownView = running.length > 0
         ? { ...view, blocking: view.blocking.filter((line) => !runningKeys.has(line.key)), circling }
         : view;

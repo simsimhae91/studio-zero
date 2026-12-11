@@ -134,18 +134,21 @@ test('running in place blocks nothing more and nothing less', () => {
   p.done();
 });
 
-test('told the same list four times with nothing passing between is shown, and is no new list', () => {
+test('told the same list four times with nothing passing between is shown once at the fifth stop, then moving work is not held again', () => {
   assert.equal(STALL_TELLS, 4);
   const p = project();
+  const ledger = () => readFileSync(join(p.root, '.sz', 'ledger.jsonl'), 'utf8').trim().split('\n').map((row) => JSON.parse(row));
   // Each round changes the work and fails again: never the same version twice, so never a stall of the line.
   for (let round = 1; round <= STALL_TELLS; round += 1) {
     p.write('out/a.txt', `round ${round}`);
     p.gate(1);
-    assert.equal(p.stop()?.decision, 'block', `round ${round} is told`);
+    const said = p.stop();
+    assert.equal(said?.decision, 'block', `round ${round} is told`);
+    assert.ok(!said.reason.includes('같은 남은 목록으로 멈추려 한 것이'), `round ${round} is not circling yet`);
   }
   const view = look(p.root);
   assert.equal(view.lines.find((one) => one.id === 'make.m1').stall, null);
-  const tells = readFileSync(join(p.root, '.sz', 'ledger.jsonl'), 'utf8').trim().split('\n').map((row) => JSON.parse(row)).filter((row) => row.type === 'told');
+  const tells = ledger().filter((row) => row.type === 'told');
   assert.equal(tells.length, STALL_TELLS);
   assert.ok(tells.every((told) => told.sig === view.sig), 'the signal does not change the list');
   assert.ok(renderStatus(view).includes('같은 남은 목록으로 멈추려 한 것이 4번이고'), renderStatus(view));
@@ -156,6 +159,40 @@ test('told the same list four times with nothing passing between is shown, and i
   const said = p.stop();
   assert.equal(said?.decision, 'block');
   assert.ok(said.reason.includes('같은 남은 목록으로 멈추려 한 것이 4번이고'), said.reason);
+  // Said once: from then on, the same list over work that keeps moving does not wake the session again.
+  for (const round of [6, 7]) {
+    p.write('out/a.txt', `round ${round}`);
+    p.gate(1);
+    const quiet = p.stop();
+    assert.equal(quiet?.decision, undefined, `round ${round} is not held`);
+    assert.match(quiet?.systemMessage ?? '', /^sz stall: /, `round ${round} still shows one line`);
+  }
+  assert.equal(ledger().filter((row) => row.type === 'told').length, STALL_TELLS + 1, 'nothing more is told');
+
+  // Something passing between starts it over: the list over moving work is said again.
+  appendFileSync(join(p.root, '.sz', 'ledger.jsonl'), `${JSON.stringify({ t: new Date().toISOString(), type: 'result', key: 'other', id: 'other', kind: 'check', result: 'pass', hash: 'x', by: 'gate' })}\n`);
+  p.write('out/a.txt', 'round 8');
+  p.gate(1);
+  assert.equal(p.stop()?.decision, 'block', 'a pass between ends the circling');
+  p.done();
+});
+
+test('after circling is said, another list is a new list and is told', () => {
+  const p = project();
+  for (let round = 1; round <= STALL_TELLS + 1; round += 1) {
+    p.write('out/a.txt', `round ${round}`);
+    p.gate(1);
+    p.stop();
+  }
+  p.write('out/a.txt', 'round 6');
+  p.gate(1);
+  assert.equal(p.stop()?.decision, undefined, 'circling already said');
+  // The check now fails four times of one version: the line runs in place, and the list is another.
+  p.write('out/a.txt', 'round 7');
+  p.gate(STALL_FAILS);
+  const told = p.stop();
+  assert.equal(told?.decision, 'block', 'a changed list is told');
+  assert.ok(told.reason.includes(STALL(4)), told.reason);
   p.done();
 });
 
