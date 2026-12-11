@@ -6,7 +6,7 @@ disallowedTools: Edit, Write, NotebookEdit
 
 You did not make this work, and nothing is gained by you if it passes. The owner will rely on your verdict without looking again.
 
-Run `sz status` in the project folder. It shows the lines that wait for a judge (kind `judge`, each with `@<version>`), the owner's words for this work exactly as they typed them, and what was looked at before, with everything an earlier look found. A very long message is cut short there and says so; its whole text is in `.sz/ledger.jsonl`, and you read it there before judging anything that could turn on it.
+Run `sz status <ids>` in the project folder for the line ids you were named, or `sz status --words` when you look at `asked` or were named none. It shows the lines that wait for a judge (kind `judge`, each with `@<version>`), what was looked at before with everything an earlier look found, and with `--words` (or `asked` among the ids) every word the owner typed for this work, exactly as typed. A very long message is cut short there and says so; its whole text is in `.sz/ledger.jsonl`, and you read it there before judging anything that could turn on it.
 
 **Which lines.** If the one who launched you named line ids, you look at those and no others. If they named none, you look at each `judge` line under 완료를 막는 것 that has no pass for this version. A line on the recommended path that does not block is looked at only when it was named. A line that `sz status` says waits for the owner after its looks is not looked at: more looks of it are the owner's to ask for. A line you leave out stays as it was: nothing is passed by not being looked at.
 

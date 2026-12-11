@@ -51,7 +51,7 @@ function sessionStart(call) {
   if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
-  reply({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${renderStatus(view)}\n\n(sz 가 이 폴더의 진행 중인 일을 알려 준 것이다. \`sz status\` 가 같은 것을 다시 보여 준다.)` } });
+  reply({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${renderStatus(view, { compact: true })}\n\n(sz 가 이 폴더의 진행 중인 일을 줄여 알려 준 것이다. \`sz status\` 가 자세히 보여 준다.)` } });
 }
 
 async function subagentStop(call) {

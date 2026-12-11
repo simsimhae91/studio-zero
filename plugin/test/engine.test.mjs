@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CONTEXT_MAX_CHARS, counts, filesOf, forget, hashOf, isCatchAllGlob, judgeTargets, look, parse, specificDiskFiles } from '../engine/core.mjs';
+import { CONTEXT_MAX_CHARS, counts, filesOf, forget, hashOf, isCatchAllGlob, judgeTargets, look, parse, specificDiskFiles, workFiles } from '../engine/core.mjs';
 import { readVerdict } from '../hooks/gate.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -2142,5 +2142,113 @@ artifact: **
     assert.deepEqual(whoQ, { 'final.m1': 'do', 'final.m2': 'do', asked: 'later' });
   } finally {
     q.done();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// A long work keeps every word the owner typed; the status shows the last ones unless asked for all of them.
+
+const SLIM = '# t\n## make\ngoal: 결과물이 있다\nartifact: out/**\nmust:\n- judge: 결과물을 처음 보는 사람이 쓸 수 있다\ndone:\n- judge: 결과물이 읽기 쉽다\n';
+const wordsShown = (out) => (out.match(/"말 \d+"/g) ?? []).map((one) => Number(one.slice(3, -1)));
+
+test('sz status shows the last ten owner words by default, all with --words, and one line by id', () => {
+  const p = project(SLIM);
+  p.owner('말 1');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 2; n <= 15; n += 1) p.owner(`말 ${n}`);
+  assert.equal(p.view().words.length, 15);
+
+  const plain = p.sz('status');
+  assert.equal(plain.code, 0);
+  assert.deepEqual(wordsShown(plain.out), [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  assert.match(plain.out, /앞 5개 생략 · 전체는 `sz status --words`/);
+
+  for (const flag of ['--words', '--all']) {
+    const all = p.sz('status', flag);
+    assert.deepEqual(wordsShown(all.out), Array.from({ length: 15 }, (_, k) => k + 1), flag);
+    assert.doesNotMatch(all.out, /생략/);
+  }
+
+  const one = p.sz('status', 'make.m1');
+  assert.equal(one.code, 0);
+  assert.match(one.out, /^sz · t · 진행 중/);
+  assert.match(one.out, /make\.m1/);
+  assert.doesNotMatch(one.out, /make\.d1/);
+  assert.doesNotMatch(one.out, /주인이 이번 일에 한 말/);
+  assert.doesNotMatch(one.out, /권장 경로/);
+  assert.deepEqual(wordsShown(one.out), []);
+  assert.match(p.sz('status', '--id', 'make.m1').out, /make\.m1/);
+
+  const asked = p.sz('status', 'asked');
+  assert.deepEqual(wordsShown(asked.out), Array.from({ length: 15 }, (_, k) => k + 1));
+  assert.doesNotMatch(asked.out, /make\.m1/);
+
+  const unknown = p.sz('status', 'make.m9');
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.out, /그런 줄이 없다: make\.m9/);
+  p.done();
+});
+
+test('sz status with ten or fewer owner words shows them all, as before', () => {
+  const p = project(SLIM);
+  p.owner('말 1');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 2; n <= 10; n += 1) p.owner(`말 ${n}`);
+  const out = p.sz('status').out;
+  assert.deepEqual(wordsShown(out), Array.from({ length: 10 }, (_, k) => k + 1));
+  assert.doesNotMatch(out, /생략/);
+  p.done();
+});
+
+test('session start puts the last five owner words in front of the session and folds what a passed line handed on', () => {
+  const p = project(SLIM);
+  p.owner('말 1');
+  p.sz('start', 'shelf/thing.md');
+  for (let n = 2; n <= 8; n += 1) p.owner(`말 ${n}`);
+  p.write('out/a.txt', 'v1');
+  p.judge({ sz: 'verdict', lines: [{ id: 'make.d1', at: p.line('make.d1').hash, result: 'pass', why: '봤다', findings: [{ weight: 'noted', where: 'out/a.txt:4', what: '한 낱말이 두 뜻으로 쓰인다' }] }] });
+  p.judge(m1(p, 'fail', { findings: [{ weight: 'blocks', where: 'out/a.txt:1', what: '쓰는 법이 없다' }] }), { agent_id: 'j2' });
+
+  const context = p.hook('SessionStart', { source: 'compact' }).said.hookSpecificOutput.additionalContext;
+  assert.deepEqual(wordsShown(context), [4, 5, 6, 7, 8]);
+  assert.match(context, /앞 3개 생략 · 전체는 `sz status --words`/);
+  assert.match(context, /통과 · make\.d1[^\n]*\n {4}넘긴 것 1건 · `sz status` 로 상세 보기/);
+  assert.doesNotMatch(context, /한 낱말이 두 뜻으로 쓰인다/);
+  assert.match(context, /통과 못 함 · make\.m1[^\n]*\n {4}막는 것 1\n {6}- out\/a\.txt:1 — 쓰는 법이 없다/, 'what blocks is shown whole');
+
+  // The status itself still shows every finding.
+  assert.match(p.sz('status').out, /통과 · make\.d1[^\n]*\n {4}넘긴 것 1\n {6}- out\/a\.txt:4 — 한 낱말이 두 뜻으로 쓰인다/);
+
+  // A passed blocking line's noted findings are also folded in SessionStart.
+  p.write('out/a.txt', 'v2');
+  p.judge(m1(p, 'pass', { findings: [{ weight: 'noted', where: 'out/a.txt:2', what: '막는 줄 통과 넘긴 것' }] }), { agent_id: 'j3' });
+  const compactAfterPass = p.hook('SessionStart', { source: 'compact' }).said.hookSpecificOutput.additionalContext;
+  assert.match(compactAfterPass, /통과 · make\.m1[^\n]*\n {4}넘긴 것 1건 · `sz status` 로 상세 보기/);
+  assert.doesNotMatch(compactAfterPass, /막는 줄 통과 넘긴 것/);
+  p.done();
+});
+
+test('what the entrusted look saw counts each path on its own: an ignored file beside a tracked one is still in the work', () => {
+  const p = project('# t\n## make\ngoal: 결과물이 있다\nartifact: src/**\n');
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', 'dist/\n');
+    p.write('src/a.js', 'a');
+    p.write('dist/app.js', 'A');
+    p.owner('번들까지 만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    const mixed = workFiles(p.root, p.view().life, ['src/a.js', 'dist/app.js']);
+    assert.deepEqual(mixed, ['dist/app.js', 'src/a.js']);
+    p.judge({ sz: 'verdict', asked: { at: p.view().asked.at, items: [{ item: '번들', result: 'present', where: 'dist/app.js' }], saw: ['src/a.js', 'dist/app.js'] } });
+    forget(p.root);
+    const view = p.view();
+    assert.ok(view.asked.files.includes('src/a.js'));
+    assert.ok(view.asked.files.includes('dist/app.js'), view.asked.files.join(', '));
+    assert.equal(view.asked.state, 'pass');
+    p.write('dist/app.js', 'B');
+    forget(p.root);
+    assert.equal(p.view().asked.state, 'stale', 'a change to the ignored file is a new version');
+  } finally {
+    p.done();
   }
 });

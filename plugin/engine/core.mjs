@@ -256,7 +256,8 @@ function stageOrDisk(root, globs, memo) {
 /** Every file the stages name, each stage's set joined (a stage's `!` takes away from that stage only), and more. */
 export function workFiles(root, life, more = [], memo) {
   const all = new Set(life.stages.flatMap((stage) => stageOrDisk(root, stage.artifact, memo)));
-  for (const file of stageOrDisk(root, more.filter((glob) => !glob.startsWith('!')), memo)) all.add(file);
+  // Each path a look saw on its own: a tracked file beside an ignored one must not hide the ignored one.
+  for (const glob of more) if (!glob.startsWith('!')) for (const file of stageOrDisk(root, [glob], memo)) all.add(file);
   return [...all].sort();
 }
 
@@ -1014,12 +1015,17 @@ function foundOf(line) {
   const found = (line.valid ?? line.last)?.findings;
   return Array.isArray(found) ? found : [];
 }
-function foundRows(line, indent) {
+function foundRows(line, indent, fold = false) {
   const found = foundOf(line);
   const out = [];
   for (const weight of WEIGHTS) {
     const these = found.filter((one) => one.weight === weight);
     if (these.length === 0) continue;
+    // Folded: what a passed line handed on is counted, not listed. What blocks is always listed.
+    if (fold && weight === 'noted' && line.state === 'pass') {
+      out.push(`${indent}${WEIGHT[weight]} ${these.length}건 · \`sz status\` 로 상세 보기`);
+      continue;
+    }
     out.push(`${indent}${WEIGHT[weight]} ${these.length}`);
     for (const one of these) out.push(`${indent}  - ${one.where ? `${clip(one.where, 200)} — ` : ''}${clip(one.what, 600)}`);
   }
@@ -1074,8 +1080,16 @@ function mustChangeRows(change) {
   return [...change.removed.map((line) => `    빠짐: ${line.kind} ${line.text} (on ${line.on}; ${line.scope})`), ...change.added.map((line) => `    더해짐: ${line.kind} ${line.text} (on ${line.on}; ${line.scope})`)];
 }
 
-/** The whole picture: for the session, for the judge, and for the owner. */
-export function renderStatus(view) {
+// How many of the owner's words the status shows by default, and in front of a new or compacted session.
+export const WORDS_SHOWN = 10;
+export const WORDS_SHOWN_COMPACT = 5;
+
+/**
+ * The whole picture: for the session, for the judge, and for the owner. `ids` narrows it to those lines (and to the
+ * owner's words when `asked` is among them); `allWords` shows every word the owner typed; `compact` is for the
+ * session-start hook: fewer words, and what a passed line handed on counted instead of listed.
+ */
+export function renderStatus(view, { ids = null, allWords = false, compact = false } = {}) {
   if (view.status === 'none' && !view.life) return 'sz: 이 폴더에는 시작한 일이 없다. `sz list` 가 고를 수 있는 절차를 보여 주고, `sz start <이름>` 이 시작한다.';
   const { life } = view;
   const out = [`sz · ${life.name} · ${STATUS[view.status]}`];
@@ -1086,19 +1100,37 @@ export function renderStatus(view) {
   const ignoredNote = (line) => (line.ignored && line.globs
     ? `이 줄이 보는 경로가 모두 프로젝트의 무시 목록에 있다: \`${line.globs.join(', ')}\` — 보는 경로가 모두 무시 목록일 때는 디스크 파일 내용으로 버전을 따르지만 git 에 기록되지 않는 경로다(추적 파일과 섞이면 무시된 쪽은 버전에 들지 않는다). 검사가 쓰는 파일이 검사 대상이 아니면 \`on:\` 을 좁힌다.`
     : null);
-  const blocking = [...view.lines.filter((line) => line.blocks), ...(view.open ? [view.asked] : [])];
-  out.push('', '완료를 막는 것');
-  if (blocking.length === 0 && !view.mustChange) out.push('  (없음)');
-  for (const line of blocking) {
-    out.push(`  ${lineRow(line)}`, ...foundRows(line, '    '));
-    if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${laterWords(line)}`);
-    if (view.blocking.some((left) => left.key === line.key && left.capped && left.who === OWNER)) out.push(`    ${heldWords(line)}`);
-    if (line.stall) out.push(`    ${stallWords(line)}`);
-    const note = ignoredNote(line);
-    if (note) out.push(`    ${note}`);
+  const only = Array.isArray(ids) && ids.length > 0 ? new Set(ids) : null;
+  const picked = (line) => !only || only.has(line.id);
+  const blocking = [...view.lines.filter((line) => line.blocks), ...(view.open ? [view.asked] : [])].filter(picked);
+  const namedOther = only ? view.lines.filter((line) => !line.blocks && only.has(line.id)) : [];
+  if (!only || blocking.length > 0 || namedOther.length === 0) {
+    out.push('', '완료를 막는 것');
+    if (blocking.length === 0 && (only || !view.mustChange)) out.push('  (없음)');
+    for (const line of blocking) {
+      out.push(`  ${lineRow(line)}`, ...foundRows(line, '    ', compact));
+      if (view.blocking.some((left) => left.key === line.key && left.who === LATER)) out.push(`    ${laterWords(line)}`);
+      if (view.blocking.some((left) => left.key === line.key && left.capped && left.who === OWNER)) out.push(`    ${heldWords(line)}`);
+      if (line.stall) out.push(`    ${stallWords(line)}`);
+      const note = ignoredNote(line);
+      if (note) out.push(`    ${note}`);
+    }
+    if (view.circling && !only) out.push(`  ${circlingWords(view)}`);
+    if (view.mustChange && !only) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange));
   }
-  if (view.circling) out.push(`  ${circlingWords(view)}`);
-  if (view.mustChange) out.push(`  ${STATE.changed} · ${MUSTS.id} · 필수 목록이 주인이 마지막으로 확인한 것과 다르다`, ...mustChangeRows(view.mustChange));
+
+  if (only) {
+    if (namedOther.length > 0) out.push('', '지정한 줄 (완료를 막지 않음)');
+    for (const line of namedOther) {
+      out.push(`  ${lineRow(line)}`, ...foundRows(line, '    ', compact));
+      if (line.capped) out.push(`    ${heldWords(line)}`);
+      if (line.stall) out.push(`    ${stallWords(line)}`);
+      const note = ignoredNote(line);
+      if (note) out.push(`    ${note}`);
+    }
+    if (only.has(ASKED.id) || allWords) out.push(...wordsRows(view, Infinity));
+    return out.join('\n');
+  }
 
   out.push('', '권장 경로 (순서와 범위는 일에 맞게 고른다)');
   for (const stage of view.stages) {
@@ -1114,23 +1146,30 @@ export function renderStatus(view) {
     out.push('', '관찰 (권장 줄의 결과. 완료를 막지 않는다)');
     for (const line of seen) {
       const label = line.state === 'stale' ? (line.last.result === 'fail' ? '고쳤지만 다시 안 봄' : '이전 버전에서만 봄') : line.state === 'fail' ? '지금 버전에서 통과 못 함' : stateWords(line);
-      out.push(`  ${label} · ${line.id} · ${line.kind === 'check' ? `\`${line.text}\`` : line.text}${because(line.valid ?? line.last)}`, ...foundRows(line, '    '));
+      out.push(`  ${label} · ${line.id} · ${line.kind === 'check' ? `\`${line.text}\`` : line.text}${because(line.valid ?? line.last)}`, ...foundRows(line, '    ', compact));
       if (line.capped) out.push(`    ${heldWords(line)}`);
       if (line.stall) out.push(`    ${stallWords(line)}`);
     }
   }
 
-  if (view.open) {
-    out.push('', '주인이 이번 일에 한 말 (친 그대로. 훅이 받아 적었고, "기록에서"는 sz 를 시작하기 전 세션의 기록에서 가져온 것)');
-    if (view.words.length === 0) out.push('  (없음)');
-    for (const said of view.words) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${shown(said)}${contextNote(said)}`);
-    const items = view.asked.last?.items;
-    if (Array.isArray(items) && items.length > 0) {
-      out.push('', `맡긴 일에 대한 마지막 판정 (${stateWords(view.asked)})`);
-      for (const item of items) out.push(`  ${item.result} · ${clip(item.item, 100)}${item.where ? ` — ${clip(item.where, 100)}` : ''}`);
-    }
-  }
+  out.push(...wordsRows(view, allWords ? Infinity : compact ? WORDS_SHOWN_COMPACT : WORDS_SHOWN));
   return out.join('\n');
+}
+
+/** The owner's words in this work, the last `most` of them, and the last look at what they entrusted. */
+function wordsRows(view, most) {
+  if (!view.open) return [];
+  const out = ['', '주인이 이번 일에 한 말 (친 그대로. 훅이 받아 적었고, "기록에서"는 sz 를 시작하기 전 세션의 기록에서 가져온 것)'];
+  if (view.words.length === 0) out.push('  (없음)');
+  const left = Math.max(0, view.words.length - most);
+  if (left > 0) out.push(`  앞 ${left}개 생략 · 전체는 \`sz status --words\``);
+  for (const said of view.words.slice(left)) out.push(`  ${when(said.heardAt ?? said.t)}${said.from ? ' 기록에서' : ''}  ${shown(said)}${contextNote(said)}`);
+  const items = view.asked.last?.items;
+  if (Array.isArray(items) && items.length > 0) {
+    out.push('', `맡긴 일에 대한 마지막 판정 (${stateWords(view.asked)})`);
+    for (const item of items) out.push(`  ${item.result} · ${clip(item.item, 100)}${item.where ? ` — ${clip(item.where, 100)}` : ''}`);
+  }
+  return out;
 }
 
 const stallWords = (line) => `정체: ${line.id} — 같은 버전으로 같은 명령이 ${line.stall.fails}번 실패했다. 명령이나 검사 대상을 바꾸거나, 주인에게 묻는다.`;

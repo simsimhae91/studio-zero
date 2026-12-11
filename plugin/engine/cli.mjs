@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { ASKED, LATER, LOOKS, MUSTS, append, baselineOf, filesOfLine, findRoot, forget, heardIn, look, newestChange, parse, renderDone, renderLeft, renderStatus, typedIn, validContext, versionOf } from './core.mjs';
 import { judge } from './judge.mjs';
 import { wait } from './notify.mjs';
@@ -94,9 +95,23 @@ function start(name) {
   say(renderStatus(look(root)));
 }
 
-function status() {
+function status(argv) {
+  let values;
+  let positionals;
+  try {
+    ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { words: { type: 'boolean' }, all: { type: 'boolean' }, id: { type: 'string', multiple: true } } }));
+  } catch (err) {
+    refuse(`인자를 읽지 못했다: ${err.message}\n쓰는 법: sz status [--words] [<id> …]`);
+  }
+  const ids = [...new Set([...(values.id ?? []), ...positionals].map((id) => id.trim()).filter(Boolean))];
   const root = findRoot(process.cwd());
-  say(renderStatus(root ? look(root) : { status: 'none' }));
+  const view = root ? look(root) : { status: 'none' };
+  if (ids.length > 0 && view.life) {
+    const known = new Set([...view.lines.map((line) => line.id), ASKED.id]);
+    const unknown = ids.filter((id) => !known.has(id));
+    if (unknown.length > 0) refuse(`그런 줄이 없다: ${unknown.join(', ')}`);
+  }
+  say(renderStatus(view, { ids, allWords: Boolean(values.words || values.all) }));
 }
 
 /**
@@ -235,7 +250,7 @@ function heard(files) {
 const [command, ...rest] = process.argv.slice(2);
 if (Number(process.versions.node.split('.')[0]) < 22) refuse('sz 는 Node 22 이상에서 돈다 (fs.globSync).');
 if (command === 'start') start(rest[0]);
-else if (command === 'status') status();
+else if (command === 'status') status(rest);
 else if (command === 'gate') gate(rest);
 else if (command === 'judge') process.exitCode = await judge(rest);
 else if (command === 'wait') process.exitCode = await wait(rest, { closeIfDone });
@@ -246,7 +261,7 @@ else {
   say(`sz <명령>
   list                 고를 수 있는 절차
   start [<이름|파일>]   이 폴더에서 일을 시작한다. 이름 없이 부르면 이 폴더의 절차로 새 일을 시작한다
-  status               무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말
+  status [--words] [<id> …]  무엇이 완료를 막는지, 무엇을 봤는지, 주인이 한 말(최근 10개, --words 는 전부). id 를 주면 그 줄만
   gate [<id> …]        필수 check 중 지금 버전에서 통과가 없는 것을 돌린다. id 를 주면 그 check 를 돌린다
   judge [<id> …]       임시 사본에서 독립 판정자(codex)를 돌려 결과를 장부에 적는다 (--model, --effort)
   wait [<id> …]        5회 실패 알림이 나간 막는 judge 줄의 ntfy 답장을 받아 장부에 반영한다 (--timeout, --once; 샌드박스 밖)
