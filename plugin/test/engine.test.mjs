@@ -2282,3 +2282,122 @@ test('judgeTargets excludes cannot lines when unnamed, includes them when named,
     p.done();
   }
 });
+
+test('declared .sz/build-outputs includes gitignored build artifacts in catch-all stages and code.md build lines while keeping NEVER and undeclared paths out', () => {
+  const codeShelf = readFileSync(join(PLUGIN, 'lifecycles', 'code.md'), 'utf8');
+  const p = project(codeShelf);
+  if (spawnSync('git', ['init', '-q'], { cwd: p.root }).status !== 0) return p.done();
+  try {
+    p.write('.gitignore', 'dist/\ntarget/\n.venv/\n');
+    p.write('src/app.js', 'console.log(1);');
+    p.write('dist/out.js', 'bundle-v1');
+    p.write('dist/out.js.map', 'map-v1');
+    p.write('target/debug/app', 'bin-v1');
+    p.write('.venv/lib/pkg.py', 'py-v1');
+    p.write('node_modules/x.js', 'nm-v1');
+    p.write('.DS_Store', 'ds');
+    p.owner('빌드 산출물까지 확인해 줘');
+    p.sz('start', 'shelf/thing.md');
+
+    // Without .sz/build-outputs: editing gitignored dist/out.js leaves hashes and workFiles unchanged.
+    const beforeDecl = p.view();
+    const buildBefore = beforeDecl.stages.find((s) => s.id === 'build');
+    const m1Before = beforeDecl.lines.find((l) => l.id === 'build.m1');
+    const m3Before = beforeDecl.lines.find((l) => l.id === 'build.m3');
+    assert.ok(!workFiles(p.root, beforeDecl.life).includes('dist/out.js'));
+    p.write('dist/out.js', 'bundle-v1-edited');
+    forget(p.root);
+    assert.equal(p.view().stages.find((s) => s.id === 'build').hash, buildBefore.hash);
+    assert.equal(p.view().stages.find((s) => s.id === 'build').diskHash, buildBefore.diskHash);
+    assert.equal(p.line('build.m1').hash, m1Before.hash);
+    assert.equal(p.line('build.m3').hash, m3Before.hash);
+
+    // Declare dist/ with comment, blank line, negation, and NEVER paths in .sz/build-outputs.
+    p.write('.sz/build-outputs', '# 빌드 산출물\n\ndist/\n!**/*.map\nnode_modules/x.js\n.DS_Store\n');
+    forget(p.root);
+    const declared = p.view();
+    const wf = workFiles(p.root, declared.life);
+    assert.ok(wf.includes('dist/out.js'), wf.join(', '));
+    assert.ok(wf.includes('.sz/build-outputs'), wf.join(', '));
+    assert.ok(!wf.includes('dist/out.js.map'), 'negation in .sz/build-outputs excludes .map');
+    assert.ok(!wf.includes('node_modules/x.js'), 'NEVER excludes node_modules even if declared');
+    assert.ok(!wf.includes('.DS_Store'), 'NEVER excludes .DS_Store even if declared');
+    assert.ok(!wf.includes('target/debug/app'), 'undeclared target/ stays excluded');
+    assert.ok(!wf.includes('.venv/lib/pkg.py'), 'undeclared .venv/ stays excluded');
+
+    const buildDeclared = declared.stages.find((s) => s.id === 'build');
+    assert.notEqual(buildDeclared.hash, buildBefore.hash);
+    assert.notEqual(buildDeclared.diskHash, buildBefore.diskHash);
+    assert.ok(p.line('build.m1').files.includes('dist/out.js'));
+    assert.ok(p.line('build.m3').files.includes('dist/out.js'));
+    assert.equal(p.line('build.m1').blocks, true);
+
+    // Pass build.m1 and build.m3 on current version.
+    p.judge({
+      sz: 'verdict',
+      lines: [
+        { id: 'build.m1', at: p.line('build.m1').hash, result: 'pass', why: '실행 확인', findings: [] },
+        { id: 'build.m3', at: p.line('build.m3').hash, result: 'pass', why: '명세 일치', findings: [] },
+      ],
+    });
+    assert.equal(p.line('build.m1').state, 'pass');
+    assert.equal(p.line('build.m3').state, 'pass');
+
+    // Editing undeclared target/ does not invalidate pass or change hashes.
+    const hashBeforeTarget = p.view().stages.find((s) => s.id === 'build').hash;
+    p.write('target/debug/app', 'bin-v2');
+    forget(p.root);
+    assert.equal(p.view().stages.find((s) => s.id === 'build').hash, hashBeforeTarget);
+    assert.equal(p.line('build.m1').state, 'pass');
+
+    // Rebuilding declared dist/out.js changes stage hash/diskHash and turns prior passes stale.
+    const stageHashBeforeRebuild = p.view().stages.find((s) => s.id === 'build').hash;
+    const stageDiskBeforeRebuild = p.view().stages.find((s) => s.id === 'build').diskHash;
+    p.write('dist/out.js', 'bundle-v2');
+    forget(p.root);
+    assert.notEqual(p.view().stages.find((s) => s.id === 'build').hash, stageHashBeforeRebuild);
+    assert.notEqual(p.view().stages.find((s) => s.id === 'build').diskHash, stageDiskBeforeRebuild);
+    assert.equal(p.line('build.m1').state, 'stale');
+    assert.equal(p.line('build.m3').state, 'stale');
+    assert.equal(p.line('build.m1').blocks, true);
+
+    // Pass again, then edit .sz/build-outputs itself: watched set includes .sz/build-outputs so pass goes stale.
+    p.judge({
+      sz: 'verdict',
+      lines: [{ id: 'build.m1', at: p.line('build.m1').hash, result: 'pass', why: '재확인', findings: [] }],
+    }, { agent_id: 'a2' });
+    assert.equal(p.line('build.m1').state, 'pass');
+    p.write('.sz/build-outputs', '# 주석만 수정\ndist/\n!**/*.map\n');
+    forget(p.root);
+    assert.equal(p.line('build.m1').state, 'stale', 'editing .sz/build-outputs invalidates prior pass');
+
+    // Empty / comment-only .sz/build-outputs never walks '' or hashes undeclared gitignored folders.
+    p.write('.sz/build-outputs', '# empty\n   \n!\n');
+    forget(p.root);
+    const emptyFiles = p.line('build.m1').files;
+    assert.ok(emptyFiles.includes('.sz/build-outputs'));
+    assert.ok(!emptyFiles.includes('dist/out.js'));
+    assert.ok(!emptyFiles.includes('target/debug/app'));
+    assert.ok(!emptyFiles.includes('.venv/lib/pkg.py'));
+  } finally {
+    p.done();
+  }
+
+  // Starting a fresh work when .sz/build-outputs already exists: build.m1 starts non-blocking until dist/out.js changes.
+  const q = project(codeShelf);
+  if (spawnSync('git', ['init', '-q'], { cwd: q.root }).status !== 0) return q.done();
+  try {
+    q.write('.gitignore', 'dist/\n');
+    q.write('src/app.js', 'v1');
+    q.write('dist/out.js', 'bin1');
+    q.write('.sz/build-outputs', 'dist/\n');
+    q.owner('빌드만 다시 돌린다');
+    q.sz('start', 'shelf/thing.md');
+    assert.equal(q.line('build.m1').blocks, false, 'untouched build stage does not block at start');
+    q.write('dist/out.js', 'bin2');
+    forget(q.root);
+    assert.equal(q.line('build.m1').blocks, true, 'changing declared dist/out.js activates build stage blocks');
+  } finally {
+    q.done();
+  }
+});

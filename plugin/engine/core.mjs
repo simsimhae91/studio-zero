@@ -160,6 +160,7 @@ export function baselineOf(life) {
 // Files and their hashes
 
 const LEDGER = join('.sz', 'ledger.jsonl');
+const BUILD_OUTPUTS = '.sz/build-outputs';
 const NEVER = new Set(['.git', 'node_modules', '.DS_Store']);
 
 // What a project keeps out of its own history (what its tools build, what it installs, what stays on one machine) is
@@ -248,9 +249,46 @@ export function specificDiskFiles(root, globs, memo) {
   return hasSpecific ? filesOnDisk(root, filtered, memo) : [];
 }
 
+const hasCatchAll = (globs) => Array.isArray(globs) && globs.some((glob) => !glob.startsWith('!') && isCatchAllGlob(glob));
+
+/** Reads optional `.sz/build-outputs` globs (one per line, `#` comments and `!` exclusions allowed), memoized per look. */
+function buildOutputsOf(root, memo) {
+  if (memo && 'buildOutputs' in memo) return memo.buildOutputs;
+  const file = join(root, BUILD_OUTPUTS);
+  let result = { present: false, globs: [] };
+  if (existsSync(file)) {
+    try {
+      const globs = readFileSync(file, 'utf8')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line !== '' && !line.startsWith('#') && (!line.startsWith('!') || line.slice(1).trim() !== ''));
+      result = { present: true, globs };
+    } catch {
+      result = { present: false, globs: [] };
+    }
+  }
+  if (memo) memo.buildOutputs = result;
+  return result;
+}
+
+/** Merges declared `.sz/build-outputs` paths (plus `.sz/build-outputs` itself) for catch-all globs only. */
+function declaredBuildFiles(root, globs, memo) {
+  if (!hasCatchAll(globs)) return [];
+  const decl = buildOutputsOf(root, memo);
+  if (!decl.present) return [];
+  const out = new Set([BUILD_OUTPUTS]);
+  if (decl.globs.length > 0) {
+    const negs = globs.filter((glob) => glob.startsWith('!'));
+    for (const file of specificDiskFiles(root, [...decl.globs, ...negs], memo)) out.add(file);
+  }
+  return [...out];
+}
+
 function stageOrDisk(root, globs, memo) {
   const files = filesOf(root, globs, memo);
-  return files.length > 0 ? files : specificDiskFiles(root, globs, memo);
+  const base = files.length > 0 ? files : specificDiskFiles(root, globs, memo);
+  const extra = declaredBuildFiles(root, globs, memo);
+  return extra.length === 0 ? base : [...new Set([...base, ...extra])].sort();
 }
 
 /** Every file the stages name, each stage's set joined (a stage's `!` takes away from that stage only), and more. */
@@ -309,7 +347,11 @@ function lineTarget(root, life, line, memo) {
     return { files, ignored: tracked.size === 0 && files.length > 0 };
   }
   const tracked = filesOf(root, line.globs, memo);
-  if (tracked.length > 0) return { files: tracked, ignored: false };
+  const extra = declaredBuildFiles(root, line.globs, memo);
+  if (tracked.length > 0 || extra.length > 0) {
+    const files = extra.length === 0 ? tracked : [...new Set([...tracked, ...extra])].sort();
+    return { files, ignored: false };
+  }
   const onDisk = specificDiskFiles(root, line.globs, memo);
   return { files: onDisk, ignored: onDisk.length > 0 };
 }
@@ -829,7 +871,9 @@ export function look(root) {
   view.told = view.open ? records.slice(started).findLast((record) => record.type === 'told') ?? null : null;
 
   view.stages = life.stages.map((stage) => {
-    const files = filesOf(root, stage.artifact, memo);
+    const tracked = filesOf(root, stage.artifact, memo);
+    const extra = declaredBuildFiles(root, stage.artifact, memo);
+    const files = extra.length === 0 ? tracked : [...new Set([...tracked, ...extra])].sort();
     const hash = hashOf(root, files, memo);
     const onDisk = files.length > 0 ? files : specificDiskFiles(root, stage.artifact, memo);
     const diskHash = files.length > 0 ? hash : hashOf(root, onDisk, memo);

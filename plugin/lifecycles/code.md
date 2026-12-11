@@ -28,6 +28,7 @@ refs: refs/owner.md, refs/tools.md, refs/code.md
 ## build
 goal: 명세의 목록에 있는 것 전부가 이 폴더에서 실제로 돌아가고, 실행 검증한 기록이 있다
 artifact: **
+<!-- .gitignore 에 든 빌드 산출물까지 버전에 포함하려면 .sz/build-outputs 에 한 줄에 경로 glob 하나씩 선언한다 -->
 must:
 - judge: 만들지 않은 사람이 임시 사본에서 공개 인터페이스와 핵심 흐름을 직접 실행하고 자동 테스트 명령을 돌려 통과함을 확인했다
 - judge: 임시 채움 구현이나 특정 표본에만 맞춘 하드코딩이 남아 있지 않다
