@@ -10,7 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ASKED, CANNOT, findRoot, judgeTargets, look, newestChange, renderDone, renderLeft, renderStatus, startJudgeMarker, append } from './core.mjs';
-import { notifyCapped, retryUnnotifiedCapped } from './notify.mjs';
+import { formatNotifyMiss, notifyCapped, retryUnnotifiedCapped } from './notify.mjs';
 import { readVerdict, recordVerdict } from './verdict.mjs';
 import { CODEX_FORCED, CODEX_LOGIN_RE, codexBin, codexHome, codexLogin, codexWords, parseCodexEvents, probeWrite, runCodex, withoutKeys } from '../tools/codex.mjs';
 
@@ -244,7 +244,8 @@ export async function judge(argv, env = process.env) {
     say(renderLeft(view));
     return 1;
   }
-  await retryUnnotifiedCapped(root, view, env);
+  const retry = await retryUnnotifiedCapped(root, view, env);
+  if (retry?.missed) warn(formatNotifyMiss(retry.missed));
 
   const named = [];
   for (const id of ask.ids) {
@@ -416,7 +417,10 @@ export async function judge(argv, env = process.env) {
     }
 
     const after = look(root);
-    if (newlyCapped.length > 0) await notifyCapped(root, after, newlyCapped, env);
+    if (newlyCapped.length > 0) {
+      const notified = await notifyCapped(root, after, newlyCapped, env);
+      if (notified?.missed) warn(formatNotifyMiss(notified.missed));
+    }
     if (after.status === 'done') {
       append(root, { type: 'done' });
       say(renderDone(after));

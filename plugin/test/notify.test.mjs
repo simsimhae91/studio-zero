@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { look } from '../engine/core.mjs';
-import { WAIT_EXIT_TIMEOUT } from '../engine/notify.mjs';
+import { append, look } from '../engine/core.mjs';
+import { stats } from '../eval/stats.mjs';
+import { WAIT_EXIT_TIMEOUT, computeNonce, epochIndexOf, notifyCapped } from '../engine/notify.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SZ = join(PLUGIN, 'bin', 'sz');
@@ -36,7 +37,7 @@ function fakeSecurity(root, initial = {}) {
   mkdirSync(bin, { recursive: true });
   const store = join(root, 'sec-store.json');
   const map = {};
-  for (const [id, value] of Object.entries(initial)) map[`studio-zero ${id}`] = { value: stored(value) };
+  for (const [id, value] of Object.entries(initial)) if (value !== null) map[`studio-zero ${id}`] = { value: stored(value) };
   writeFileSync(store, JSON.stringify(map));
   const path = join(bin, 'security');
   writeFileSync(
@@ -44,12 +45,15 @@ function fakeSecurity(root, initial = {}) {
     `#!${process.execPath}
 const fs = require('node:fs');
 const mode = process.env.FAKE_SECURITY || 'ok';
+const denyKeys = new Set((process.env.FAKE_SECURITY_DENY_KEY || '').split(',').map((s) => s.trim()).filter(Boolean));
 const args = process.argv.slice(2);
 if (mode === 'denied') { process.stderr.write('security: SecKeychainSearchCopyNext: Operation not permitted\\n'); process.exit(1); }
 const kept = JSON.parse(fs.readFileSync(${JSON.stringify(store)}, 'utf8'));
 const opt = (list, flag) => list[list.indexOf(flag) + 1];
 if (args[0] === 'find-generic-password') {
-  const item = kept[opt(args, '-s') + ' ' + opt(args, '-a')];
+  const acct = opt(args, '-a');
+  if (denyKeys.has(acct)) { process.stderr.write('security: SecKeychainSearchCopyNext: Operation not permitted\\n'); process.exit(1); }
+  const item = kept[opt(args, '-s') + ' ' + acct];
   if (!item) { process.stderr.write('security: The specified item could not be found in the keychain.\\n'); process.exit(44); }
   if (args.includes('-w')) process.stdout.write(item.value + '\\n');
   else process.stdout.write('keychain: "/fake"\\n');
@@ -96,10 +100,13 @@ process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tok
 /** Local mock ntfy server supporting POST publish, GET ?poll=1, and streaming NDJSON GET. */
 async function mockNtfy() {
   const posts = [];
+  const gets = [];
   const replies = [];
   const streams = new Set();
   let statusCode = 200;
   let postDelayMs = 0;
+  let dropStreamsRemaining = 0;
+  const onConnectQueue = [];
 
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -126,6 +133,7 @@ async function mockNtfy() {
     }
     if (req.method === 'GET' && url.pathname.endsWith('/json')) {
       const poll = url.searchParams.get('poll') === '1';
+      gets.push({ path: url.pathname, since: url.searchParams.get('since'), poll });
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
       res.write(`${JSON.stringify({ event: 'open', time: Math.floor(Date.now() / 1000) })}\n`);
       for (const msg of replies) res.write(`${JSON.stringify(msg)}\n`);
@@ -133,8 +141,15 @@ async function mockNtfy() {
         res.end();
         return;
       }
+      if (dropStreamsRemaining > 0) {
+        dropStreamsRemaining -= 1;
+        res.end();
+        return;
+      }
       streams.add(res);
       req.on('close', () => streams.delete(res));
+      const hook = onConnectQueue.shift();
+      if (hook) hook(res);
       return;
     }
     res.writeHead(404);
@@ -146,9 +161,12 @@ async function mockNtfy() {
   return {
     url: `http://127.0.0.1:${port}`,
     posts,
+    gets,
     replies,
     setStatus(code) { statusCode = code; },
     setPostDelay(ms) { postDelayMs = ms; },
+    dropNextStreams(n) { dropStreamsRemaining = n; },
+    onNextStream(fn) { onConnectQueue.push(fn); },
     pushReply(message, timeSec = Math.floor(Date.now() / 1000)) {
       const ev = { event: 'message', time: timeSec, message };
       replies.push(ev);
@@ -404,11 +422,13 @@ test('4. SubagentStop awaits ntfy POST before exiting and keeps reply JSON intac
   }
 });
 
-test('5. sz wait --once applies "<nonce> yes <memo>" as owner pass without writing any said row', async () => {
+test('5. sz wait --once writes said row for "<nonce> yes <memo>" and omits said row for 1-tap "<nonce> yes"', async () => {
   const ntfy = await mockNtfy();
   const p = setup(ntfy.url);
+  const q = setup(ntfy.url);
   try {
     for (let i = 1; i <= 5; i += 1) await p.failHook('make.m1', i);
+    const wordsHashBefore = p.view().asked.wordsHash;
     const saidBefore = p.ledger().filter((r) => r.type === 'said').length;
     const { nonce } = p.ledger().find((r) => r.type === 'notified');
     ntfy.pushReply(`${nonce} yes 이대로 진행`);
@@ -416,7 +436,12 @@ test('5. sz wait --once applies "<nonce> yes <memo>" as owner pass without writi
     const waitRes = await p.szAsync(['wait', '--once']);
     assert.equal(waitRes.code, 0, waitRes.text);
     assert.equal(p.line('make.m1').state, 'pass');
-    assert.equal(p.ledger().filter((r) => r.type === 'said').length, saidBefore, 'no said row written');
+    const saidAfter = p.ledger().filter((r) => r.type === 'said');
+    assert.equal(saidAfter.length, saidBefore + 1, 'memo reply writes one said row');
+    assert.equal(saidAfter.at(-1).text, '[make.m1] yes — 이대로 진행');
+    assert.equal(saidAfter.at(-1).source, 'ntfy');
+    assert.equal(saidAfter.at(-1).nonce, nonce);
+    assert.notEqual(p.view().asked.wordsHash, wordsHashBefore, 'memo said updates asked wordsHash');
     const passRow = p.ledger().findLast((r) => r.type === 'result' && r.id === 'make.m1');
     assert.equal(passRow.by, 'owner');
     assert.equal(passRow.result, 'pass');
@@ -424,15 +449,31 @@ test('5. sz wait --once applies "<nonce> yes <memo>" as owner pass without writi
     assert.equal(passRow.source, 'ntfy');
     assert.equal(passRow.nonce, nonce);
     assert.equal(typeof passRow.saidAt, 'string');
+
+    // 1-tap reply without memo writes no said row and keeps asked wordsHash intact.
+    ntfy.replies.length = 0;
+    for (let i = 1; i <= 5; i += 1) await q.failHook('make.m1', i);
+    const qWordsHashBefore = q.view().asked.wordsHash;
+    const qSaidBefore = q.ledger().filter((r) => r.type === 'said').length;
+    const qNonce = q.ledger().find((r) => r.type === 'notified').nonce;
+    ntfy.pushReply(`${qNonce} yes`);
+
+    const qWait = await q.szAsync(['wait', '--once']);
+    assert.equal(qWait.code, 0, qWait.text);
+    assert.equal(q.line('make.m1').state, 'pass');
+    assert.equal(q.ledger().filter((r) => r.type === 'said').length, qSaidBefore, '1-tap yes writes no said row');
+    assert.equal(q.view().asked.wordsHash, qWordsHashBefore, '1-tap yes leaves asked wordsHash unchanged');
   } finally {
     await ntfy.close();
     p.done();
+    q.done();
   }
 });
 
-test('6. sz wait --once applies "<nonce> no <memo>" as again and resets looks to 0 without writing said', async () => {
+test('6. sz wait --once writes said row for "<nonce> no <memo>" and omits said row for 1-tap "<nonce> no"', async () => {
   const ntfy = await mockNtfy();
   const p = setup(ntfy.url);
+  const q = setup(ntfy.url);
   try {
     for (let i = 1; i <= 5; i += 1) await p.failHook('make.m1', i);
     const saidBefore = p.ledger().filter((r) => r.type === 'said').length;
@@ -443,18 +484,34 @@ test('6. sz wait --once applies "<nonce> no <memo>" as again and resets looks to
     assert.equal(waitRes.code, 0, waitRes.text);
     assert.equal(p.line('make.m1').looks, 0);
     assert.equal(p.line('make.m1').capped, false);
-    assert.equal(p.ledger().filter((r) => r.type === 'said').length, saidBefore);
+    const saidAfter = p.ledger().filter((r) => r.type === 'said');
+    assert.equal(saidAfter.length, saidBefore + 1, 'memo no reply writes one said row');
+    assert.equal(saidAfter.at(-1).text, '[make.m1] no — 다시 확인해 줘');
+    assert.equal(saidAfter.at(-1).source, 'ntfy');
+    assert.equal(saidAfter.at(-1).nonce, nonce);
     const againRow = p.ledger().findLast((r) => r.type === 'again' && r.id === 'make.m1');
     assert.equal(againRow.words, '[make.m1] no — 다시 확인해 줘');
     assert.equal(againRow.source, 'ntfy');
     assert.equal(againRow.nonce, nonce);
+
+    // 1-tap no reply without memo writes no said row.
+    ntfy.replies.length = 0;
+    for (let i = 1; i <= 5; i += 1) await q.failHook('make.m1', i);
+    const qSaidBefore = q.ledger().filter((r) => r.type === 'said').length;
+    const qNonce = q.ledger().find((r) => r.type === 'notified').nonce;
+    ntfy.pushReply(`${qNonce} no`);
+    const qWait = await q.szAsync(['wait', '--once']);
+    assert.equal(qWait.code, 0, qWait.text);
+    assert.equal(q.line('make.m1').looks, 0);
+    assert.equal(q.ledger().filter((r) => r.type === 'said').length, qSaidBefore, '1-tap no writes no said row');
   } finally {
     await ntfy.close();
     p.done();
+    q.done();
   }
 });
 
-test('7. wrong nonce or another line nonce is ignored by sz wait --once', async () => {
+test('7. unknown nonce reply warns on stderr with pending nonce, exits 4, and leaves state unchanged', async () => {
   const ntfy = await mockNtfy();
   const p = setup(ntfy.url);
   try {
@@ -466,6 +523,8 @@ test('7. wrong nonce or another line nonce is ignored by sz wait --once', async 
 
     const waitRes = await p.szAsync(['wait', '--once']);
     assert.equal(waitRes.code, WAIT_EXIT_TIMEOUT, waitRes.text);
+    assert.match(waitRes.err, new RegExp(wrongNonce), 'stderr names unknown nonce');
+    assert.match(waitRes.err, new RegExp(nonce), 'stderr guides owner with currently pending nonce');
     assert.equal(p.line('make.m1').capped, true);
     assert.equal(p.line('make.m1').state, 'fail');
   } finally {
@@ -551,6 +610,221 @@ test('10. Keychain token is sent as Bearer auth, omitted from actions, and never
     assert.equal(allOut.includes(SECRET_TOKEN), false, 'token must never appear in stdout/stderr');
     assert.equal(p.ledgerRaw().includes(SECRET_TOKEN), false, 'token must never appear in ledger.jsonl');
     assert.equal(ntfy.posts[0].raw.includes(SECRET_TOKEN), false, 'token must never appear in alert payload');
+  } finally {
+    await ntfy.close();
+    p.done();
+  }
+});
+
+test('11. Keychain error on server or token cancels send without ntfy.sh fallback and makes sz wait exit 3', async () => {
+  const ntfy = await mockNtfy();
+  const p = setup(ntfy.url, { keys: { 'notify/ntfy/token': 'tk_secret_never_fallback' } });
+  try {
+    for (let i = 1; i <= 4; i += 1) await p.failHook('make.m1', i);
+
+    // 5th fail with notify/ntfy/server denied in Keychain: must NOT fall back to public ntfy.sh and must send 0 POSTs.
+    await p.failHook('make.m1', 5, { FAKE_SECURITY_DENY_KEY: 'notify/ntfy/server' });
+    assert.equal(ntfy.posts.length, 0);
+    assert.equal(p.ledger().filter((r) => r.type === 'notified').length, 0);
+
+    // Direct notifyCapped with notify/ntfy/token denied: must NOT send unauthenticated POST.
+    const line = p.line('make.m1');
+    const tokenDenied = await notifyCapped(p.project, p.view(), [{ id: line.id, key: line.key, hash: line.hash }], {
+      ...process.env,
+      SZ_KEYS_SECURITY: p.sec.path,
+      FAKE_SECURITY_DENY_KEY: 'notify/ntfy/token',
+    });
+    assert.deepEqual(tokenDenied.sent, []);
+    assert.equal(ntfy.posts.length, 0);
+    assert.equal(p.ledger().filter((r) => r.type === 'notified').length, 0);
+
+    // Now allow alert to send cleanly so sz wait has a pending notified line.
+    const okRun = await p.szAsync(['judge', 'make.m1']);
+    assert.equal(okRun.code, 2);
+    assert.equal(ntfy.posts.length, 1);
+
+    // sz wait with server or token Keychain error exits 3 (never falls back to ntfy.sh or unauthenticated).
+    const waitServerDenied = await p.szAsync(['wait', '--once'], { FAKE_SECURITY_DENY_KEY: 'notify/ntfy/server' });
+    assert.equal(waitServerDenied.code, 3, waitServerDenied.text);
+    const waitTokenDenied = await p.szAsync(['wait', '--once'], { FAKE_SECURITY_DENY_KEY: 'notify/ntfy/token' });
+    assert.equal(waitTokenDenied.code, 3, waitTokenDenied.text);
+    assert.equal(ntfy.gets.length, 0, 'no GET request sent when server or token Keychain read errored');
+  } finally {
+    await ntfy.close();
+    p.done();
+  }
+});
+
+test('12. deterministic nonce repeats for same epoch and changes after again reset; multiple epoch nonces apply once', async () => {
+  const ntfy = await mockNtfy();
+  const p = setup(ntfy.url);
+  try {
+    // Unit check: deterministic nonce for same inputs, changes on epochIndex increment.
+    const n0a = computeNonce('k1', 'make.m1', 'hashA', 0);
+    const n0b = computeNonce('k1', 'make.m1', 'hashA', 0);
+    const n1 = computeNonce('k1', 'make.m1', 'hashA', 1);
+    assert.match(n0a, /^[0-9a-f]{8}$/);
+    assert.equal(n0a, n0b);
+    assert.notEqual(n0a, n1);
+
+    for (let i = 1; i <= 5; i += 1) await p.failHook('make.m1', i);
+    const line = p.line('make.m1');
+    const firstNotified = p.ledger().find((r) => r.type === 'notified');
+    assert.equal(epochIndexOf(p.ledger(), line.key), 0);
+    assert.equal(firstNotified.nonce, computeNonce(line.key, line.id, firstNotified.hash, 0));
+
+    // Simulate a second unconsumed notified row in the same epoch (e.g. duplicate notify across processes).
+    const altNonce = firstNotified.nonce === 'aaaaaaaa' ? 'bbbbbbbb' : 'aaaaaaaa';
+    append(p.project, { type: 'notified', key: line.key, id: line.id, hash: firstNotified.hash, nonce: altNonce, channel: 'ntfy' });
+
+    // Reply using the alternate nonce plus a replay of the same nonce: applied once; replay warns.
+    ntfy.pushReply(`${altNonce} no`);
+    ntfy.pushReply(`${altNonce} no`);
+    const wait1 = await p.szAsync(['wait', '--once']);
+    assert.equal(wait1.code, 0, wait1.text);
+    assert.equal(p.ledger().filter((r) => r.type === 'again').length, 1);
+    assert.equal(epochIndexOf(p.ledger(), line.key), 1, 'again increments epochIndex');
+
+    // Five more fails returning to the SAME file content (same hash) produce a DIFFERENT nonce because epochIndex is 1.
+    for (let i = 6; i <= 9; i += 1) await p.failHook('make.m1', i);
+    // Write exact same content as fail 5 (`v-make.m1-5`) so hash matches firstNotified.hash!
+    p.write('out/a.txt', 'v-make.m1-5');
+    const sameHash = p.line('make.m1').hash;
+    assert.equal(sameHash, firstNotified.hash);
+    const v10 = { sz: 'verdict', lines: [{ id: 'make.m1', at: sameHash, result: 'fail', why: '결함 10', findings: [{ weight: 'blocks', where: 'out/a.txt:10', what: '문제 10' }] }] };
+    await p.hookAsync('SubagentStop', { agent_id: 'a-10', agent_type: 'sz:judge', stop_hook_active: false, last_assistant_message: `\`\`\`json\n${JSON.stringify(v10)}\n\`\`\`` });
+
+    const secondNotified = p.ledger().findLast((r) => r.type === 'notified');
+    assert.equal(secondNotified.hash, firstNotified.hash);
+    assert.equal(secondNotified.nonce, computeNonce(line.key, line.id, sameHash, 1));
+    assert.notEqual(secondNotified.nonce, firstNotified.nonce, 'new epoch yields a distinct nonce even for identical file hash');
+
+    // Replaying the already-consumed nonce from epoch 0 warns on stderr and does not double-apply.
+    ntfy.replies.length = 0;
+    ntfy.pushReply(`${altNonce} yes`);
+    const replayWait = await p.szAsync(['wait', '--once']);
+    assert.equal(replayWait.code, WAIT_EXIT_TIMEOUT);
+    assert.match(replayWait.err, /이미 반영된 답장/);
+  } finally {
+    await ntfy.close();
+    p.done();
+  }
+});
+
+test('13. previous-version nonce yes routes to refusal path (exit 1 + refusal notice) while unknown nonce exits 4', async () => {
+  const ntfy = await mockNtfy();
+  const p = setup(ntfy.url);
+  try {
+    for (let i = 1; i <= 5; i += 1) await p.failHook('make.m1', i);
+    const line = p.line('make.m1');
+    const oldNotified = p.ledger().find((r) => r.type === 'notified');
+
+    // File changes and a newer notified row exists in the same epoch for the new version.
+    p.write('out/a.txt', 'newer-version');
+    const newHash = p.line('make.m1').hash;
+    const newNonce = computeNonce(line.key, line.id, newHash, 0);
+    append(p.project, { type: 'notified', key: line.key, id: line.id, hash: newHash, nonce: newNonce, channel: 'ntfy' });
+
+    // Unknown nonce first: warns with pending nonces and exits 4.
+    const unknownNonce = 'deadbeef';
+    ntfy.pushReply(`${unknownNonce} yes`);
+    const uRes = await p.szAsync(['wait', '--once']);
+    assert.equal(uRes.code, WAIT_EXIT_TIMEOUT, uRes.text);
+    assert.match(uRes.err, new RegExp(newNonce));
+    assert.equal(p.line('make.m1').capped, true);
+
+    // Previous-version nonce yes: routes to applyReply refusal path (exit 1 + refusal notice).
+    ntfy.replies.length = 0;
+    const postsBefore = ntfy.posts.length;
+    ntfy.pushReply(`${oldNotified.nonce} yes`);
+    const staleRes = await p.szAsync(['wait', '--once']);
+    assert.equal(staleRes.code, 1, staleRes.text);
+    assert.equal(ntfy.posts.length, postsBefore + 1);
+    assert.match(ntfy.posts.at(-1).body.message, /파일이 바뀌어 반영하지 못함/);
+    assert.equal(p.line('make.m1').state, 'stale');
+  } finally {
+    await ntfy.close();
+    p.done();
+  }
+});
+
+test('14. send failure and topic mismatch warn once per work per reason without duplicating or breaking stats/look', async () => {
+  const ntfy = await mockNtfy();
+  const p = setup(ntfy.url);
+  const m = setup(ntfy.url, { keys: { 'notify/ntfy/topic': null } });
+  try {
+    // Part A: HTTP 500 records one notify-miss row and warns once; second entry does not duplicate.
+    for (let i = 1; i <= 4; i += 1) await p.failHook('make.m1', i);
+    ntfy.setStatus(500);
+    const first500 = await p.judgeFailCodex('make.m1', 5);
+    assert.equal(first500.code, 1, first500.text);
+    assert.match(first500.err, /알림을 보내지 못했다/);
+    assert.equal(p.ledger().filter((r) => r.type === 'notify-miss' && r.reason === 'not-2xx').length, 1);
+
+    const second500 = await p.szAsync(['judge', 'make.m1']);
+    assert.equal(second500.code, 2);
+    assert.doesNotMatch(second500.err, /알림을 보내지 못했다/, 'same reason is not warned twice in one work');
+    assert.equal(p.ledger().filter((r) => r.type === 'notify-miss' && r.reason === 'not-2xx').length, 1);
+
+    // Different reason (Keychain denied) warns once and writes one notify-miss for that reason.
+    const denied1 = await p.szAsync(['judge', 'make.m1'], { FAKE_SECURITY: 'denied' });
+    assert.equal(denied1.code, 2);
+    assert.match(denied1.err, /키체인/);
+    assert.equal(p.ledger().filter((r) => r.type === 'notify-miss' && r.reason === 'keychain-unreachable').length, 1);
+
+    const denied2 = await p.szAsync(['judge', 'make.m1'], { FAKE_SECURITY: 'denied' });
+    assert.equal(denied2.code, 2);
+    assert.doesNotMatch(denied2.err, /키체인/, 'keychain-unreachable not warned twice');
+    assert.equal(p.ledger().filter((r) => r.type === 'notify-miss' && r.reason === 'keychain-unreachable').length, 1);
+
+    // SZ_NTFY_DISABLE=1 never warns and writes no notify-miss.
+    const disabled = await p.szAsync(['judge', 'make.m1'], { SZ_NTFY_DISABLE: '1', FAKE_SECURITY: 'denied' });
+    assert.equal(disabled.code, 2);
+    assert.doesNotMatch(disabled.err, /알림/);
+
+    // look() and stats() cleanly ignore notify-miss rows.
+    assert.equal(p.view().unread, 0);
+    const s = stats(p.project);
+    assert.equal(s.works, 1);
+    assert.equal(s.held, 1);
+
+    // Part B: reply-topic set without topic warns once (no-topic mismatch) and never leaks topic names.
+    m.sec.set('notify/ntfy/topic', null);
+    for (let i = 1; i <= 4; i += 1) await m.failHook('make.m1', i);
+    const mismatch1 = await m.judgeFailCodex('make.m1', 5);
+    assert.equal(mismatch1.code, 1);
+    assert.match(mismatch1.err, /notify\/ntfy\/topic/);
+    assert.equal(mismatch1.text.includes('sz-reply-rand-c3d4'), false, 'reply-topic value must never leak');
+    assert.equal(m.ledger().filter((r) => r.type === 'notify-miss' && r.reason === 'no-topic').length, 1);
+
+    const mismatch2 = await m.szAsync(['judge', 'make.m1']);
+    assert.equal(mismatch2.code, 2);
+    assert.doesNotMatch(mismatch2.err, /notify\/ntfy\/topic/, 'mismatch warned only once');
+  } finally {
+    await ntfy.close();
+    p.done();
+    m.done();
+  }
+});
+
+test('15. sz wait streaming auto-reconnects after early EOF and applies reply from the second connection', async () => {
+  const ntfy = await mockNtfy();
+  const p = setup(ntfy.url);
+  try {
+    for (let i = 1; i <= 5; i += 1) await p.failHook('make.m1', i);
+    const { nonce } = p.ledger().find((r) => r.type === 'notified');
+
+    // First streaming connection drops with immediate EOF; second connection receives the reply.
+    ntfy.dropNextStreams(1);
+    ntfy.onNextStream(() => {
+      setTimeout(() => ntfy.pushReply(`${nonce} yes 재연결 후 승인`), 50);
+    });
+
+    const waitRes = await p.szAsync(['wait', '--timeout', '15']);
+    assert.equal(waitRes.code, 0, waitRes.text);
+    assert.ok(ntfy.gets.length >= 2, `expected reconnect GET >= 2, got ${ntfy.gets.length}`);
+    assert.equal(p.line('make.m1').state, 'pass');
+    assert.equal(p.ledger().findLast((r) => r.type === 'said').text, '[make.m1] yes — 재연결 후 승인');
   } finally {
     await ntfy.close();
     p.done();

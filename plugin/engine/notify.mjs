@@ -1,11 +1,11 @@
 // ntfy notifications when a blocking judge line hits its five-fail cap, plus `sz wait` for receiving
 // the owner's `yes` / `no` reply from a separate reply topic. Uses only Node 22 built-ins (`fetch`,
-// `AbortSignal.timeout`) and reads Keychain secrets via `tools/keys.mjs` (`readKey`).
+// `AbortSignal.timeout`, `AbortSignal.any`) and reads Keychain secrets via `tools/keys.mjs` (`readKey`).
 //
 // Token comes ONLY from Keychain `notify/ntfy/token` (never an environment variable), and is never
 // printed, logged, written to the ledger, or embedded in ntfy Action headers.
 
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -19,6 +19,10 @@ const DEFAULT_WAIT_TIMEOUT_S = 1_800;
 const LOCAL_POLL_MS = 3_000;
 const CLOCK_SKEW_MS = 2_000;
 const MAX_BLOCKS_IN_ALERT = 5;
+// Streaming reconnect backoff: starts at 1s for quick recovery from transient proxy/ntfy EOFs,
+// doubles up to 5s cap on sustained outages to avoid hammering the server.
+const RECONNECT_MIN_MS = 1_000;
+const RECONNECT_MAX_MS = 5_000;
 
 // Exit codes for `sz wait`:
 //   0 resolved (ntfy reply applied or resolved locally via `sz answer`)
@@ -47,27 +51,72 @@ const normalizeServer = (value) => {
   return clean || DEFAULT_SERVER;
 };
 
-async function readKeySafe(env, id, timeoutMs = KEY_TIMEOUT_MS) {
+function remainingBudget(deadlineMs, capMs) {
+  if (deadlineMs == null) return capMs;
+  const left = deadlineMs - Date.now();
+  return left <= 0 ? 0 : Math.min(capMs, left);
+}
+
+/** Distinguishes item-not-found (`ok: true, value: null`) from Keychain errors (`ok: false, err`). */
+async function readKeyStatus(env, id, timeoutMs = KEY_TIMEOUT_MS) {
   try {
     const value = await readKey(env, id, timeoutMs);
-    return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
-  } catch {
-    return null;
+    const clean = typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+    return { ok: true, value: clean, err: null };
+  } catch (err) {
+    return { ok: false, value: null, err };
   }
 }
 
-/** Fast fail-open config read for outbound alerts: reads `topic` first and stops immediately if absent/blocked. */
-async function loadSendConfig(env = process.env) {
-  if (env.SZ_NTFY_DISABLE === '1') return null;
+/**
+ * Reads outbound ntfy config without falling back to public `ntfy.sh` or unauthenticated delivery
+ * when Keychain access fails. Returns `{ config, reason, detail }`.
+ */
+async function loadSendConfig(env = process.env, { deadlineMs = null, signal = null } = {}) {
+  if (env.SZ_NTFY_DISABLE === '1') return { config: null, reason: 'disabled', detail: null };
+  const budget1 = remainingBudget(deadlineMs, KEY_TIMEOUT_MS);
+  if (signal?.aborted || budget1 <= 0) {
+    return { config: null, reason: 'send-failed', detail: '알림 제한 시간 안에 설정을 읽지 못했다.' };
+  }
   const envTopic = typeof env.SZ_NTFY_TOPIC === 'string' ? env.SZ_NTFY_TOPIC.trim() : '';
-  const topic = envTopic || (await readKeySafe(env, 'notify/ntfy/topic', KEY_TIMEOUT_MS));
-  if (!topic) return null;
-  const [serverRaw, replyTopic, token] = await Promise.all([
-    readKeySafe(env, 'notify/ntfy/server', KEY_TIMEOUT_MS),
-    readKeySafe(env, 'notify/ntfy/reply-topic', KEY_TIMEOUT_MS),
-    readKeySafe(env, 'notify/ntfy/token', KEY_TIMEOUT_MS),
+  let topic = envTopic;
+  if (!topic) {
+    const topicRes = await readKeyStatus(env, 'notify/ntfy/topic', budget1);
+    if (!topicRes.ok) {
+      return { config: null, reason: 'keychain-unreachable', detail: '키체인에 접근할 수 없어 ntfy 알림을 보내지 못했다(명령 샌드박스 밖에서 실행 필요).' };
+    }
+    topic = topicRes.value;
+  }
+  if (!topic) {
+    const budgetReply = remainingBudget(deadlineMs, KEY_TIMEOUT_MS);
+    if (!signal?.aborted && budgetReply > 0) {
+      const replyRes = await readKeyStatus(env, 'notify/ntfy/reply-topic', budgetReply);
+      if (!replyRes.ok) {
+        return { config: null, reason: 'keychain-unreachable', detail: '키체인에 접근할 수 없어 ntfy 알림을 보내지 못했다(명령 샌드박스 밖에서 실행 필요).' };
+      }
+      if (replyRes.value) {
+        return { config: null, reason: 'no-topic', detail: '키체인에 notify/ntfy/reply-topic 은 있으나 notify/ntfy/topic 이 없어 ntfy 알림을 보내지 못했다.' };
+      }
+    }
+    return { config: null, reason: 'no-topic', detail: null };
+  }
+  const budget2 = remainingBudget(deadlineMs, KEY_TIMEOUT_MS);
+  if (signal?.aborted || budget2 <= 0) {
+    return { config: null, reason: 'send-failed', detail: '알림 제한 시간 안에 설정을 읽지 못했다.' };
+  }
+  const [serverRes, replyRes, tokenRes] = await Promise.all([
+    readKeyStatus(env, 'notify/ntfy/server', budget2),
+    readKeyStatus(env, 'notify/ntfy/reply-topic', budget2),
+    readKeyStatus(env, 'notify/ntfy/token', budget2),
   ]);
-  return { server: normalizeServer(serverRaw), topic, replyTopic, token };
+  if (!serverRes.ok || !tokenRes.ok || !replyRes.ok) {
+    return { config: null, reason: 'keychain-unreachable', detail: '키체인에 접근할 수 없어 ntfy 알림을 보내지 못했다(명령 샌드박스 밖에서 실행 필요).' };
+  }
+  return {
+    config: { server: normalizeServer(serverRes.value), topic, replyTopic: replyRes.value, token: tokenRes.value },
+    reason: null,
+    detail: null,
+  };
 }
 
 function workRecords(view) {
@@ -85,8 +134,29 @@ function epochRecords(ours, key) {
   return ours.slice(resetAt + 1);
 }
 
+/** Counts cap-epoch resets (`again` or owner `pass`) for `key` across the entire current work. */
+export function epochIndexOf(ours, key) {
+  let count = 0;
+  for (const r of ours) {
+    if (r.key !== key) continue;
+    if (r.type === 'again' || (r.type === 'result' && r.by === 'owner' && r.result === 'pass')) count += 1;
+  }
+  return count;
+}
+
+/** Deterministic 8-char lowercase hex nonce derived from non-secret line identity, version hash, and epoch index. */
+export function computeNonce(lineKey, id, hash, epochIndex) {
+  return createHash('sha256').update(`${lineKey}\0${id}\0${hash}\0${epochIndex}`).digest('hex').slice(0, 8);
+}
+
 function lineHashOf(line) {
   return line.key === ASKED.key ? line.at : line.hash;
+}
+
+function consumedNonces(ours) {
+  return new Set(
+    ours.filter((r) => (r.type === 'result' || r.type === 'again') && typeof r.nonce === 'string').map((r) => r.nonce),
+  );
 }
 
 function hasNotifiedInEpoch(view, key, id) {
@@ -95,13 +165,28 @@ function hasNotifiedInEpoch(view, key, id) {
   return epoch.some((r) => r.type === 'notified' && r.key === key && r.id === id);
 }
 
-function activeNotifiedRecord(view, line) {
+function notifiedRecordsInEpoch(view, line) {
   const ours = workRecords(view);
   const epoch = epochRecords(ours, line.key);
-  const consumed = new Set(
-    ours.filter((r) => (r.type === 'result' || r.type === 'again') && typeof r.nonce === 'string').map((r) => r.nonce),
-  );
-  return epoch.findLast((r) => r.type === 'notified' && r.key === line.key && r.id === line.id && typeof r.nonce === 'string' && !consumed.has(r.nonce)) ?? null;
+  const consumed = consumedNonces(ours);
+  return epoch.filter((r) => r.type === 'notified' && r.key === line.key && r.id === line.id && typeof r.nonce === 'string' && !consumed.has(r.nonce));
+}
+
+export function formatNotifyMiss(missed) {
+  if (!missed?.detail) return '';
+  return `sz notify: ${missed.detail}`;
+}
+
+function recordNotifyMiss(root, view, reason, detail) {
+  if (!reason || !detail) return null;
+  const ours = workRecords(view);
+  if (ours.some((r) => r.type === 'notify-miss' && r.reason === reason)) return null;
+  try {
+    append(root, { type: 'notify-miss', sig: view.sig ?? null, reason });
+  } catch {
+    // fail-open
+  }
+  return { reason, detail };
 }
 
 function formatAlertBody(line, hash, nonce) {
@@ -128,7 +213,15 @@ function formatAlertBody(line, hash, nonce) {
   return out.join('\n');
 }
 
-async function publishNtfy(config, payload) {
+async function publishNtfy(config, payload, { deadlineMs = null, signal = null } = {}) {
+  const budget = remainingBudget(deadlineMs, SEND_TIMEOUT_MS);
+  if (signal?.aborted || budget <= 0) {
+    const err = new Error('notify deadline exceeded');
+    err.name = 'AbortError';
+    throw err;
+  }
+  const timeoutSignal = AbortSignal.timeout(budget);
+  const fetchSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
   const url = `${config.server}/`;
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
@@ -138,22 +231,45 @@ async function publishNtfy(config, payload) {
     method: 'POST',
     headers,
     body: JSON.stringify({ topic: config.topic, ...payload }),
-    signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    signal: fetchSignal,
   });
 }
 
 /**
  * Sends ntfy alerts for blocking judge lines that reached their five-fail cap.
  * Always fails open: Keychain, network, non-2xx, and ledger errors are swallowed so hooks never break.
- * Only writes a `notified` ledger row after a 2xx response.
+ * Only writes a `notified` ledger row after a 2xx response. Returns `{ sent, missed }`.
  */
-export async function notifyCapped(root, view, candidates, env = process.env) {
+export async function notifyCapped(root, view, candidates, env = process.env, opts = {}) {
   try {
-    if (!Array.isArray(candidates) || candidates.length === 0) return [];
-    const config = await loadSendConfig(env);
-    if (!config) return [];
+    if (!Array.isArray(candidates) || candidates.length === 0) return { sent: [], missed: null };
+    if (env.SZ_NTFY_DISABLE === '1') return { sent: [], missed: null };
+
+    const initial = look(root);
+    if (!initial.open) return { sent: [], missed: null };
+    const hasEligible = candidates.some((item) => {
+      const line = item.key === ASKED.key ? initial.asked : initial.lines.find((one) => one.key === item.key || one.id === item.id);
+      return Boolean(line && line.blocks && line.capped && !hasNotifiedInEpoch(initial, line.key, line.id));
+    });
+    if (!hasEligible) return { sent: [], missed: null };
+
+    const loaded = await loadSendConfig(env, opts);
+    if (!loaded.config) {
+      if (loaded.reason === 'disabled' || (loaded.reason === 'no-topic' && !loaded.detail)) {
+        return { sent: [], missed: null };
+      }
+      const missed = recordNotifyMiss(root, initial, loaded.reason, loaded.detail);
+      return { sent: [], missed };
+    }
+    const { config } = loaded;
     const sent = [];
+    let firstMiss = null;
+
     for (const item of candidates) {
+      if (opts.signal?.aborted || (opts.deadlineMs != null && Date.now() >= opts.deadlineMs)) {
+        firstMiss ??= recordNotifyMiss(root, look(root), 'send-failed', '알림 제한 시간을 넘어 ntfy 알림을 보내지 못했다.');
+        break;
+      }
       const fresh = look(root);
       if (!fresh.open) break;
       const line = item.key === ASKED.key ? fresh.asked : fresh.lines.find((one) => one.key === item.key || one.id === item.id);
@@ -161,7 +277,9 @@ export async function notifyCapped(root, view, candidates, env = process.env) {
       const hash = lineHashOf(line);
       if (hasNotifiedInEpoch(fresh, line.key, line.id)) continue;
 
-      const nonce = randomBytes(4).toString('hex');
+      const ours = workRecords(fresh);
+      const epochIndex = epochIndexOf(ours, line.key);
+      const nonce = computeNonce(line.key, line.id, hash, epochIndex);
       const payload = {
         title: `[sz] ${fresh.life.name} · ${line.id} 5회 실패`,
         message: formatAlertBody(line, hash, nonce),
@@ -190,11 +308,15 @@ export async function notifyCapped(root, view, candidates, env = process.env) {
       };
       let res;
       try {
-        res = await publishNtfy(config, payload);
+        res = await publishNtfy(config, payload, opts);
       } catch {
+        firstMiss ??= recordNotifyMiss(root, fresh, 'send-failed', 'ntfy 서버에 연결하지 못해 알림을 보내지 못했다.');
         continue;
       }
-      if (!res?.ok) continue;
+      if (!res?.ok) {
+        firstMiss ??= recordNotifyMiss(root, fresh, 'not-2xx', `ntfy 서버가 오류 응답을 돌려줘 알림을 보내지 못했다(HTTP ${res?.status ?? 'unknown'}).`);
+        continue;
+      }
       try {
         const row = append(root, { type: 'notified', key: line.key, id: line.id, hash, nonce, channel: 'ntfy' });
         sent.push(row);
@@ -202,23 +324,23 @@ export async function notifyCapped(root, view, candidates, env = process.env) {
         // fail-open
       }
     }
-    return sent;
+    return { sent, missed: firstMiss };
   } catch {
-    return [];
+    return { sent: [], missed: null };
   }
 }
 
 /** Retries outbound alerts for any currently capped blocking line that has no `notified` row in its current cap epoch. */
-export async function retryUnnotifiedCapped(root, view, env = process.env) {
+export async function retryUnnotifiedCapped(root, view, env = process.env, opts = {}) {
   try {
-    if (!view?.open) return [];
+    if (!view?.open) return { sent: [], missed: null };
     const pending = [...view.lines, view.asked]
       .filter((line) => line.kind === 'judge' && line.blocks && line.capped && !hasNotifiedInEpoch(view, line.key, line.id))
       .map((line) => ({ id: line.id, key: line.key, hash: lineHashOf(line) }));
-    if (pending.length === 0) return [];
-    return await notifyCapped(root, view, pending, env);
+    if (pending.length === 0) return { sent: [], missed: null };
+    return await notifyCapped(root, view, pending, env, opts);
   } catch {
-    return [];
+    return { sent: [], missed: null };
   }
 }
 
@@ -272,7 +394,7 @@ async function applyReply({ root, target, parsed, msgTimeSec, config, closeIfDon
   if (!fresh.open) return { status: 'ignored' };
   const ours = workRecords(fresh);
   if (ours.some((r) => (r.type === 'result' || r.type === 'again') && r.nonce === parsed.nonce)) {
-    return { status: 'ignored' };
+    return { status: 'consumed' };
   }
   const line = target.key === ASKED.key ? fresh.asked : fresh.lines.find((one) => one.key === target.key);
   if (!line || !line.capped) return { status: 'local' };
@@ -301,9 +423,10 @@ async function applyReply({ root, target, parsed, msgTimeSec, config, closeIfDon
     const currentHash = lineHashOf(line);
     const changed = newestChange(root, line.files);
     const notifiedMs = Date.parse(target.notifiedAt);
-    const fileChanged = currentHash !== target.hash
+    const fileChanged = Boolean(target.staleEpoch)
+      || currentHash !== target.hash
       || (Number.isFinite(notifiedMs) && changed.at > notifiedMs)
-      || changed.at > receivedAtMs + 999;
+      || changed.at > receivedAtMs + CLOCK_SKEW_MS;
     if (fileChanged) {
       const detail = changed.file ? `${changed.file} 이 바뀌었다.` : '대상 파일이 바뀌었다.';
       warn(`sz wait: ${line.id}: 알림 뒤에 ${detail} 장부에 통과를 적지 않았다.`);
@@ -315,12 +438,19 @@ async function applyReply({ root, target, parsed, msgTimeSec, config, closeIfDon
   // Final re-read guard right before append to prevent duplicate writes.
   const latest = workRecords(look(root));
   if (latest.some((r) => (r.type === 'result' || r.type === 'again') && r.nonce === parsed.nonce)) {
-    return { status: 'ignored' };
+    return { status: 'consumed' };
+  }
+
+  // Only owner-typed memos become `said` rows so 1-tap buttons leave `asked` wordsHash untouched,
+  // while memo instructions remain visible to `sz status` and subsequent judges.
+  if (parsed.memo !== '') {
+    append(root, { type: 'said', text: words, heardAt: saidAt, source: 'ntfy', nonce: parsed.nonce });
   }
 
   if (parsed.word === 'no') {
     append(root, { type: 'again', key: line.key, id: line.id, words, saidAt, source: 'ntfy', nonce: parsed.nonce });
   } else {
+    const passHash = line.key === ASKED.key && parsed.memo !== '' ? look(root).asked.hash : line.hash;
     const found = (line.valid ?? line.last)?.findings;
     append(root, {
       type: 'result',
@@ -328,7 +458,7 @@ async function applyReply({ root, target, parsed, msgTimeSec, config, closeIfDon
       id: line.id,
       kind: 'judge',
       result: 'pass',
-      hash: line.hash,
+      hash: passHash,
       by: 'owner',
       words,
       saidAt,
@@ -343,6 +473,35 @@ async function applyReply({ root, target, parsed, msgTimeSec, config, closeIfDon
   const after = closeIfDone ? closeIfDone(root) : look(root);
   if (!after.closed) say(renderStatus(after));
   return { status: 'applied' };
+}
+
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted || ms <= 0) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function keyErrorExit(res) {
+  const err = res.err;
+  if (err instanceof KeysError && err.code === 3) {
+    warn(`sz wait: ${err.message}\n터미널(명령 샌드박스 밖)에서 다시 실행하세요.`);
+    return 3;
+  }
+  if (err instanceof KeysError) {
+    warn(`sz wait: ${err.message}`);
+    return 2;
+  }
+  warn(`sz wait: ${err?.message ?? '키체인을 읽지 못했다.'}`);
+  return 3;
 }
 
 /** Runs `sz wait [<id> …] [--timeout <초>] [--once]` and returns its process exit code. */
@@ -370,9 +529,10 @@ export async function wait(argv, { env = process.env, closeIfDone = null } = {})
   const allPending = [];
   for (const line of [...view.lines, view.asked]) {
     if (line.kind !== 'judge' || !line.blocks || !line.capped) continue;
-    const notified = activeNotifiedRecord(view, line);
-    if (!notified) continue;
-    allPending.push({ id: line.id, key: line.key, hash: notified.hash, nonce: notified.nonce, notifiedAt: notified.t });
+    const rows = notifiedRecordsInEpoch(view, line);
+    for (const notified of rows) {
+      allPending.push({ id: line.id, key: line.key, hash: notified.hash, nonce: notified.nonce, notifiedAt: notified.t });
+    }
   }
 
   let targets;
@@ -385,51 +545,55 @@ export async function wait(argv, { env = process.env, closeIfDone = null } = {})
   } else {
     targets = [];
     for (const id of ask.ids) {
-      const found = allPending.find((one) => one.id === id);
-      if (!found) {
+      const matched = allPending.filter((one) => one.id === id);
+      if (matched.length === 0) {
         warn(`sz wait: ${id} 는 알림이 나간 대기 중인 5회 실패 막는 judge 줄이 아니다.`);
         return 2;
       }
-      targets.push(found);
+      targets.push(...matched);
     }
   }
 
-  let replyTopic;
-  try {
-    replyTopic = await readKey(env, 'notify/ntfy/reply-topic', KEY_TIMEOUT_MS);
-  } catch (err) {
-    if (err instanceof KeysError && err.code === 3) {
-      warn(`sz wait: ${err.message}\n터미널(명령 샌드박스 밖)에서 다시 실행하세요.`);
-      return 3;
-    }
-    warn(`sz wait: ${err?.message ?? '키체인을 읽지 못했습니다.'}`);
-    return 2;
-  }
-  if (!replyTopic || replyTopic.trim() === '') {
+  const replyRes = await readKeyStatus(env, 'notify/ntfy/reply-topic', KEY_TIMEOUT_MS);
+  if (!replyRes.ok) return keyErrorExit(replyRes);
+  if (!replyRes.value) {
     warn('sz wait: 키체인에 notify/ntfy/reply-topic 이 없다. 주인이 터미널에서 `pbpaste | sz-keys set notify/ntfy/reply-topic` 으로 등록한 뒤 다시 실행한다.');
     return 2;
   }
 
   const envTopic = typeof env.SZ_NTFY_TOPIC === 'string' ? env.SZ_NTFY_TOPIC.trim() : '';
-  const [serverRaw, keyTopic, token] = await Promise.all([
-    readKeySafe(env, 'notify/ntfy/server', KEY_TIMEOUT_MS),
-    envTopic ? Promise.resolve(envTopic) : readKeySafe(env, 'notify/ntfy/topic', KEY_TIMEOUT_MS),
-    readKeySafe(env, 'notify/ntfy/token', KEY_TIMEOUT_MS),
+  const [serverRes, topicRes, tokenRes] = await Promise.all([
+    readKeyStatus(env, 'notify/ntfy/server', KEY_TIMEOUT_MS),
+    envTopic ? Promise.resolve({ ok: true, value: envTopic, err: null }) : readKeyStatus(env, 'notify/ntfy/topic', KEY_TIMEOUT_MS),
+    readKeyStatus(env, 'notify/ntfy/token', KEY_TIMEOUT_MS),
   ]);
+  if (!serverRes.ok) return keyErrorExit(serverRes);
+  if (!tokenRes.ok) return keyErrorExit(tokenRes);
+  if (!topicRes.ok) return keyErrorExit(topicRes);
+
   const config = {
-    server: normalizeServer(serverRaw),
-    topic: envTopic || keyTopic,
-    replyTopic: replyTopic.trim(),
-    token,
+    server: normalizeServer(serverRes.value),
+    topic: envTopic || topicRes.value,
+    replyTopic: replyRes.value,
+    token: tokenRes.value,
   };
 
   const times = targets.map((t) => Date.parse(t.notifiedAt)).filter(Number.isFinite);
-  const since = times.length > 0 ? Math.floor(Math.min(...times) / 1000) : 'all';
-  const url = `${config.server}/${encodeURIComponent(config.replyTopic)}/json?since=${since}${ask.once ? '&poll=1' : ''}`;
+  const initialSince = times.length > 0 ? Math.floor(Math.min(...times) / 1000) : 'all';
   const headers = config.token ? { Authorization: `Bearer ${config.token}` } : {};
 
   const targetByNonce = new Map(targets.map((t) => [t.nonce, t]));
   const remaining = new Set(targets.map((t) => t.key));
+
+  // Track unconsumed notified records from earlier epochs for the same target lines so stale-epoch `yes`
+  // replies still route to the refusal path instead of looking like random unknown nonces.
+  const initialOurs = workRecords(view);
+  const priorNotifiedByNonce = new Map();
+  for (const r of initialOurs) {
+    if (r.type !== 'notified' || typeof r.nonce !== 'string') continue;
+    if (targetByNonce.has(r.nonce) || !remaining.has(r.key)) continue;
+    priorNotifiedByNonce.set(r.nonce, { id: r.id, key: r.key, hash: r.hash, nonce: r.nonce, notifiedAt: r.t, staleEpoch: true });
+  }
 
   const checkLocallyResolved = () => {
     const fresh = look(root);
@@ -446,6 +610,7 @@ export async function wait(argv, { env = process.env, closeIfDone = null } = {})
   let watcher = null;
   let localTimer = null;
   let timeoutTimer = null;
+  const warnedNonces = new Set();
 
   const stop = (why) => {
     if (reason === null) reason = why;
@@ -467,39 +632,52 @@ export async function wait(argv, { env = process.env, closeIfDone = null } = {})
   }
 
   let appliedCount = 0;
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers,
-      signal: ask.once ? AbortSignal.timeout(SEND_TIMEOUT_MS) : controller.signal,
-    });
-    if (!res.ok) {
-      warn(`sz wait: ntfy 수신 요청 실패 (HTTP ${res.status}).`);
-      return 1;
+  let currentSince = initialSince;
+  const deadlineMs = Date.now() + ask.timeoutSec * 1000;
+
+  const handleLine = async (rawLine) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return null;
+    let msg;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return null;
     }
-    if (!res.body) {
-      warn('sz wait: ntfy 응답 본문이 비어 있다.');
-      return 1;
+    if (msg?.event !== 'message' || typeof msg.message !== 'string') return null;
+    if (Number.isFinite(msg.time)) {
+      currentSince = typeof currentSince === 'number' ? Math.max(currentSince, msg.time) : msg.time;
+    }
+    const parsed = parseReplyMessage(msg.message);
+    if (!parsed) return null;
+
+    const consumed = consumedNonces(workRecords(look(root)));
+    if (consumed.has(parsed.nonce)) {
+      if (!warnedNonces.has(`consumed:${parsed.nonce}`)) {
+        warnedNonces.add(`consumed:${parsed.nonce}`);
+        warn(`sz wait: 이미 반영된 답장이다 (nonce ${parsed.nonce}).`);
+      }
+      return null;
     }
 
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const handleLine = async (rawLine) => {
-      const trimmed = rawLine.trim();
-      if (!trimmed) return null;
-      let msg;
-      try {
-        msg = JSON.parse(trimmed);
-      } catch {
+    const target = targetByNonce.get(parsed.nonce);
+    if (target) {
+      if (!remaining.has(target.key)) {
+        if (!warnedNonces.has(`consumed:${parsed.nonce}`)) {
+          warnedNonces.add(`consumed:${parsed.nonce}`);
+          warn(`sz wait: 이미 반영된 답장이다 (nonce ${parsed.nonce}).`);
+        }
         return null;
       }
-      if (msg?.event !== 'message' || typeof msg.message !== 'string') return null;
-      const parsed = parseReplyMessage(msg.message);
-      if (!parsed) return null;
-      const target = targetByNonce.get(parsed.nonce);
-      if (!target || !remaining.has(target.key)) return null;
       const outcome = await applyReply({ root, target, parsed, msgTimeSec: msg.time, config, closeIfDone });
       if (outcome.status === 'refused') return 'refused';
+      if (outcome.status === 'consumed') {
+        if (!warnedNonces.has(`consumed:${parsed.nonce}`)) {
+          warnedNonces.add(`consumed:${parsed.nonce}`);
+          warn(`sz wait: 이미 반영된 답장이다 (nonce ${parsed.nonce}).`);
+        }
+        return null;
+      }
       if (outcome.status === 'applied') {
         appliedCount += 1;
         remaining.delete(target.key);
@@ -509,50 +687,147 @@ export async function wait(argv, { env = process.env, closeIfDone = null } = {})
         if (remaining.size === 0) return 'local';
       }
       return null;
-    };
+    }
 
-    for await (const chunk of res.body) {
+    const priorTarget = priorNotifiedByNonce.get(parsed.nonce);
+    if (priorTarget && remaining.has(priorTarget.key) && parsed.word === 'yes') {
+      const outcome = await applyReply({ root, target: priorTarget, parsed, msgTimeSec: msg.time, config, closeIfDone });
+      if (outcome.status === 'refused') return 'refused';
+      return null;
+    }
+
+    if (!warnedNonces.has(`unknown:${parsed.nonce}`)) {
+      warnedNonces.add(`unknown:${parsed.nonce}`);
+      const activeList = [...new Map(
+        targets.filter((t) => remaining.has(t.key)).map((t) => [t.nonce, `${t.id}:${t.nonce}`]),
+      ).values()].join(', ');
+      warn(`sz wait: 알 수 없는 nonce(${parsed.nonce}) 답장을 무시했다. 현재 대기 중인 nonce: ${activeList}`);
+    }
+    return null;
+  };
+
+  const consumeStream = async (body) => {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of body) {
       buffer += decoder.decode(chunk, { stream: true });
       let nl;
       while ((nl = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
         const state = await handleLine(line);
-        if (state === 'refused') {
-          stop('refused');
-          return 1;
-        }
-        if (state === 'done') {
-          stop('done');
-          return 0;
-        }
-        if (state === 'local') {
-          stop('local');
-          say('이미 로컬에서 처리됨');
-          return 0;
-        }
+        if (state) return state;
       }
     }
     buffer += decoder.decode();
     if (buffer.trim() !== '') {
       const state = await handleLine(buffer);
+      if (state) return state;
+    }
+    return null;
+  };
+
+  try {
+    if (ask.once) {
+      const url = `${config.server}/${encodeURIComponent(config.replyTopic)}/json?since=${currentSince}&poll=1`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        warn(`sz wait: ntfy 수신 요청 실패 (HTTP ${res.status}).`);
+        return 1;
+      }
+      if (!res.body) {
+        warn('sz wait: ntfy 응답 본문이 비어 있다.');
+        return 1;
+      }
+      const state = await consumeStream(res.body);
       if (state === 'refused') return 1;
       if (state === 'done') return 0;
       if (state === 'local') {
         say('이미 로컬에서 처리됨');
         return 0;
       }
-    }
-    if (appliedCount > 0) return 0;
-    if (ask.once) {
+      if (appliedCount > 0) return 0;
       warn('sz wait: 일치하는 답장이 아직 없다. ntfy 캐시가 만료됐다면 다시 답장한 뒤 `sz wait --once` 로 확인하거나 로컬에서 `sz answer` 를 사용한다.');
       return WAIT_EXIT_TIMEOUT;
     }
-    if (checkLocallyResolved()) {
+
+    // Streaming mode: auto-reconnect on early EOF or transient network/5xx errors within the timeout budget.
+    let reconnectAttempt = 0;
+    while (!controller.signal.aborted) {
+      if (checkLocallyResolved()) {
+        say('이미 로컬에서 처리됨');
+        return 0;
+      }
+      const leftMs = deadlineMs - Date.now();
+      if (leftMs <= 0) {
+        stop('timeout');
+        break;
+      }
+      const url = `${config.server}/${encodeURIComponent(config.replyTopic)}/json?since=${currentSince}`;
+      const connectedAt = Date.now();
+      try {
+        const res = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+        if (!res.ok) {
+          if (res.status < 500 && res.status !== 429) {
+            warn(`sz wait: ntfy 수신 요청 실패 (HTTP ${res.status}).`);
+            return 1;
+          }
+        } else if (res.body) {
+          const state = await consumeStream(res.body);
+          if (state === 'refused') {
+            stop('refused');
+            return 1;
+          }
+          if (state === 'done') {
+            stop('done');
+            return 0;
+          }
+          if (state === 'local') {
+            stop('local');
+            say('이미 로컬에서 처리됨');
+            return 0;
+          }
+          if (Date.now() - connectedAt >= RECONNECT_MAX_MS) reconnectAttempt = 0;
+        }
+      } catch (err) {
+        if (controller.signal.aborted || reason !== null) throw err;
+        // Transient network error: fall through to backoff & reconnect within timeout budget.
+      }
+      if (controller.signal.aborted || reason !== null) break;
+      if (checkLocallyResolved()) {
+        say('이미 로컬에서 처리됨');
+        return 0;
+      }
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 0) {
+        stop('timeout');
+        break;
+      }
+      reconnectAttempt += 1;
+      const delayMs = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * (2 ** (reconnectAttempt - 1)));
+      if (remainingMs <= delayMs) {
+        await sleepAbortable(remainingMs, controller.signal);
+        if (checkLocallyResolved()) {
+          say('이미 로컬에서 처리됨');
+          return 0;
+        }
+        stop('timeout');
+        break;
+      }
+      await sleepAbortable(delayMs, controller.signal);
+    }
+
+    if (reason === 'local' || checkLocallyResolved()) {
       say('이미 로컬에서 처리됨');
       return 0;
     }
-    warn('sz wait: 응답 스트림이 종료됐지만 일치하는 답장이 없었다. `sz wait --once` 로 다시 확인하거나 로컬에서 `sz answer` 를 사용한다.');
+    if (reason === 'done' || appliedCount > 0) return 0;
+    if (reason === 'refused') return 1;
+    warn(`sz wait: ${ask.timeoutSec}초 안에 답장이 오지 않았다. ntfy 캐시가 만료됐다면 \`sz wait --once\` 로 다시 확인하거나 로컬에서 \`sz answer\` 를 사용한다.`);
     return WAIT_EXIT_TIMEOUT;
   } catch (err) {
     if (reason === 'local') {
