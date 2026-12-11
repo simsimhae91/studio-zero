@@ -2252,3 +2252,33 @@ test('what the entrusted look saw counts each path on its own: an ignored file b
     p.done();
   }
 });
+
+test('judgeTargets excludes cannot lines when unnamed, includes them when named, and still refuses capped lines', () => {
+  const p = project(TWO);
+  try {
+    p.owner('만들어 줘');
+    p.sz('start', 'shelf/thing.md');
+    p.write('out/a.txt', 'v1');
+    p.judge(m1(p, 'cannot', { why: 'GUI 환경이 없다' }));
+    assert.equal(p.line('make.m1').state, 'cannot');
+    const view = p.view();
+    assert.deepEqual(judgeTargets(view, []).targets.map((line) => line.id), ['make.m2']);
+    assert.equal(judgeTargets(view, []).refusal, null);
+    assert.deepEqual(judgeTargets(view, [p.line('make.m1')]).targets.map((line) => line.id), ['make.m1']);
+
+    // When the remaining non-cannot line is capped, unnamed judgeTargets still refuses it.
+    for (let n = 2; n <= 6; n += 1) {
+      p.write('out/a.txt', `v${n}`);
+      p.judge({ sz: 'verdict', lines: [{ id: 'make.m2', at: p.line('make.m2').hash, result: 'fail', why: '실패', findings: [{ weight: 'blocks', where: 'out/a.txt', what: `결함 ${n}` }] }] }, { agent_id: `j${n}` });
+    }
+    p.judge(m1(p, 'cannot', { why: 'GUI 환경이 없다' }), { agent_id: 'jc' });
+    const cappedView = p.view();
+    assert.equal(cappedView.blocking.find((line) => line.id === 'make.m1').who, 'cannot');
+    assert.equal(cappedView.blocking.find((line) => line.id === 'make.m2').who, 'owner');
+    const refused = judgeTargets(cappedView, []);
+    assert.deepEqual(refused.targets, []);
+    assert.match(refused.refusal, /make\.m2/);
+  } finally {
+    p.done();
+  }
+});

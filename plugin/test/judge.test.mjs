@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -729,6 +729,74 @@ done:
     });
     assert.equal((await p.szJudge(mixCodex.bin, ['make.m1', 'make.d1'])).code, 0);
     assert.ok(mixCodex.calls()[1].args.includes('model_reasoning_effort="medium"'));
+  } finally {
+    p.done();
+  }
+});
+
+test('bare sz judge skips cannot lines with a notice while named sz judge retries them, and warns on freshly edited files', async () => {
+  const p = setup();
+  try {
+    writeFileSync(join(p.project, '.sz', 'lifecycle.md'), `# t
+하나 만든다.
+runs: 없음
+
+## make
+goal: 결과물이 있다
+artifact: out/**
+must:
+- judge: 첫 번째 조건
+- judge: 두 번째 조건
+`);
+    p.hook('UserPromptSubmit', { prompt: '두 줄로 바꿉니다' });
+    assert.equal(p.szSync('answer', 'yes', 'musts').code, 0);
+
+    // Mark make.m1 as cannot; leave make.m2 unseen.
+    const at1 = p.line('make.m1').hash;
+    p.hook('SubagentStop', {
+      agent_id: 'c-cannot',
+      agent_type: 'sz:judge',
+      stop_hook_active: false,
+      last_assistant_message: `\`\`\`json\n${JSON.stringify({ sz: 'verdict', lines: [{ id: 'make.m1', at: at1, result: 'cannot', why: 'GUI 불가', findings: [] }] })}\n\`\`\``,
+    });
+    assert.equal(p.line('make.m1').state, 'cannot');
+
+    // Bare sz judge skips make.m1, prints notice, judges only make.m2, and warns because out/a.txt was just written.
+    const codex1 = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m2', at: p.line('make.m2').hash, result: 'pass', why: '좋다', findings: [] }] },
+    });
+    const bare = await p.szJudge(codex1.bin, []);
+    assert.equal(bare.code, 0, bare.text);
+    assert.match(bare.err, /확인 못 함\(cannot\)이라 제외한 줄: make\.m1/);
+    assert.match(bare.err, /주의: 방금 바뀐 파일이 있다\(out\/a\.txt\)\. 다른 일꾼이 편집 중이면 판정이 LATE 로 버려진다\./);
+    assert.match(codex1.calls()[1].input, /Look at this line id only: make\.m2/);
+    assert.doesNotMatch(codex1.calls()[1].input, /make\.m1/);
+
+    // Now make.m2 passed; make.m1 is still cannot and asked is DO. Pass asked first so only cannot remains.
+    const oldTime = new Date(Date.now() - 30_000);
+    utimesSync(join(p.project, 'out', 'a.txt'), oldTime, oldTime);
+    const codexAsked = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', asked: { at: p.view().asked.at, items: [{ item: 'out/a.txt 하나', result: 'present', where: 'out/a.txt' }], saw: ['out/a.txt'] } },
+    });
+    const askedRun = await p.szJudge(codexAsked.bin, ['asked']);
+    assert.equal(askedRun.code, 0, askedRun.text);
+    assert.doesNotMatch(askedRun.err, /주의: 방금 바뀐 파일이 있다/, 'no warning when target files are older than the edit window');
+
+    // Only cannot remains: bare sz judge exits 0 without launching codex, printing the notice.
+    const unused = fakeCodex(p.root, 'ok', { verdict: { sz: 'verdict', lines: [] } });
+    const bareOnlyCannot = await p.szJudge(unused.bin, []);
+    assert.equal(bareOnlyCannot.code, 0, bareOnlyCannot.text);
+    assert.match(bareOnlyCannot.err, /확인 못 함\(cannot\)이라 제외한 줄: make\.m1/);
+    assert.equal(unused.calls().length, 0, 'codex is not called when only cannot lines remain');
+
+    // Named sz judge retries the cannot line directly without the skip notice.
+    const retry = fakeCodex(p.root, 'ok', {
+      verdict: { sz: 'verdict', lines: [{ id: 'make.m1', at: p.line('make.m1').hash, result: 'pass', why: '환경 복구 후 통과', findings: [] }] },
+    });
+    const namedRun = await p.szJudge(retry.bin, ['make.m1']);
+    assert.equal(namedRun.code, 0, namedRun.text);
+    assert.doesNotMatch(namedRun.err, /확인 못 함\(cannot\)이라 제외한 줄/);
+    assert.equal(p.view().status, 'closed');
   } finally {
     p.done();
   }

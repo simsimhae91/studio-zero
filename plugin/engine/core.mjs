@@ -1046,7 +1046,7 @@ const heldWords = (line) => `서로 다른 버전 ${line.looks}개를 잇달아 
  * that waits for the owner.
  */
 export function judgeTargets(view, named) {
-  const open = named.length > 0 ? named : view.blocking.filter((line) => line.kind === 'judge' && line.who !== LATER);
+  const open = named.length > 0 ? named : view.blocking.filter((line) => line.kind === 'judge' && (line.who === DO || (line.who === OWNER && line.capped)));
   const held = open.filter((line) => line.capped);
   const free = open.filter((line) => !line.capped);
   if (held.length === 0 || (named.length === 0 && free.length > 0)) return { targets: free, refusal: null };
@@ -1234,4 +1234,4 @@ export function renderDone(view) {
   return out.join('\n');
 }
 
-export { DO, OWNER, LATER, newestChange, sha };
+export { DO, OWNER, CANNOT, LATER, newestChange, sha };

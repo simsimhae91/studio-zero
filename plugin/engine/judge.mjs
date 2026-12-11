@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { ASKED, findRoot, judgeTargets, look, renderDone, renderLeft, renderStatus, startJudgeMarker, append } from './core.mjs';
+import { ASKED, CANNOT, findRoot, judgeTargets, look, newestChange, renderDone, renderLeft, renderStatus, startJudgeMarker, append } from './core.mjs';
 import { notifyCapped, retryUnnotifiedCapped } from './notify.mjs';
 import { readVerdict, recordVerdict } from './verdict.mjs';
 import { CODEX_FORCED, CODEX_LOGIN_RE, codexBin, codexHome, codexLogin, codexWords, parseCodexEvents, probeWrite, runCodex, withoutKeys } from '../tools/codex.mjs';
@@ -27,6 +27,9 @@ const RUNNERS = ['codex'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const TIMEOUT_MS = 900_000;
 const OUTPUT_LIMIT = 2_000_000;
+// Warn (non-blocking) if any watched file was modified within 5s before snapshotting: longer than APFS clone time,
+// shorter than typical intervals after editing workers stop.
+const ACTIVE_EDIT_WINDOW_MS = 5_000;
 // Re-judge attachment caps: where/what/why match core.mjs (`foundRows` 200/600, `because` 160);
 // per-line and total item caps bound prompt size when bundling multiple lines.
 const REJUDGE_WHERE_MAX = 200;
@@ -256,6 +259,10 @@ export async function judge(argv, env = process.env) {
     }
     named.push(line);
   }
+  const skippedCannot = named.length === 0 ? view.blocking.filter((line) => line.kind === 'judge' && line.who === CANNOT) : [];
+  if (skippedCannot.length > 0) {
+    warn(`확인 못 함(cannot)이라 제외한 줄: ${skippedCannot.map((line) => line.id).join(', ')} — 환경을 고쳐 \`sz judge <id>\` 로 다시 보거나 \`sz:judge\` 폴백 또는 \`sz answer yes <id>\` 를 사용한다`);
+  }
   const { targets, refusal } = judgeTargets(view, named);
   if (refusal) {
     warn(`sz judge: ${refusal}`);
@@ -299,6 +306,11 @@ export async function judge(argv, env = process.env) {
       return homeCheck.sandboxed ? 3 : 1;
     }
 
+    const targetFiles = [...new Set(targets.flatMap((line) => line.files ?? []))];
+    const recent = newestChange(root, targetFiles);
+    if (recent.file && recent.at > 0 && Date.now() - recent.at <= ACTIVE_EDIT_WINDOW_MS) {
+      warn(`주의: 방금 바뀐 파일이 있다(${recent.file}). 다른 일꾼이 편집 중이면 판정이 LATE 로 버려진다.`);
+    }
     let staged;
     try {
       staged = makeCopy(root, env);
