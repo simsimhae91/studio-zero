@@ -13,12 +13,13 @@
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ASKED, DO, LATER, NOT_THE_OWNER, OWNER, HEARD_KEPT, STALL_TELLS, activeJudges, append, circlingFor, circlingWords, findRoot, heardFile, heardOf, judgeTargets, lastAssistantContext, look, openWork, placeIn, renderLeft, renderStatus, stopFingerprint } from '../engine/core.mjs';
-import { notifyCapped, retryUnnotifiedCapped } from '../engine/notify.mjs';
+import { formatNotifyMiss, notifyCapped, retryUnnotifiedCapped } from '../engine/notify.mjs';
 import { VERDICT_SHAPE, readVerdict, recordVerdict } from '../engine/verdict.mjs';
 
 export { readVerdict };
 
 const KEPT_FOR_DAYS = 30;
+const HOOK_NOTIFY_DEADLINE_MS = 2_500;
 
 const reply = (object) => process.stdout.write(JSON.stringify(object));
 
@@ -54,30 +55,65 @@ function sessionStart(call) {
   reply({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${renderStatus(view, { compact: true })}\n\n(sz 가 이 폴더의 진행 중인 일을 줄여 알려 준 것이다. \`sz status\` 가 자세히 보여 준다.)` } });
 }
 
+async function runBoundedNotify(root, newlyCapped = []) {
+  const ac = new AbortController();
+  const deadlineMs = Date.now() + HOOK_NOTIFY_DEADLINE_MS;
+  const timer = setTimeout(() => ac.abort(new Error('hook notify deadline')), HOOK_NOTIFY_DEADLINE_MS);
+  const missed = [];
+  try {
+    const opts = { deadlineMs, signal: ac.signal };
+    if (newlyCapped.length > 0) {
+      const first = await notifyCapped(root, look(root), newlyCapped, process.env, opts);
+      if (first?.missed) missed.push(first.missed);
+    }
+    if (!ac.signal.aborted && Date.now() < deadlineMs) {
+      const retry = await retryUnnotifiedCapped(root, look(root), process.env, opts);
+      if (retry?.missed) missed.push(retry.missed);
+    }
+  } catch {
+    // fail-open
+  } finally {
+    clearTimeout(timer);
+  }
+  return missed;
+}
+
+function warnMissed(missed) {
+  for (const one of missed) {
+    const line = formatNotifyMiss(one);
+    if (line) process.stderr.write(`${line}\n`);
+  }
+}
+
 async function subagentStop(call) {
   if (!/^sz:judge$/.test(String(call.agent_type ?? ''))) return;
   const root = findRoot(call.cwd ?? process.cwd());
   if (!root || !openWork(root)) return;
   const view = look(root);
   if (!view.open) return;
-  await retryUnnotifiedCapped(root, view, process.env);
   // The judge's report is its last message, or, where the harness has an agent hand its report back by a tool call
   // (it does under auto permission mode), what it handed back.
   const record = recordOf(call.agent_transcript_path);
   const drift = record.hadFile && !record.parsedAssistant;
   const { verdict, from } = reportOf(record, call.last_assistant_message);
   if (!verdict) {
-    if (call.stop_hook_active) {
-      if (drift) reply({ systemMessage: 'sz: 판정자 기록에서 판정을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.' });
+    if (!call.stop_hook_active) {
+      // Flush decision: 'block' before any Keychain/network work so a hook timeout cannot lose it.
+      reply({
+        decision: 'block',
+        reason: `sz: 판정을 읽지 못했다. 맡긴 읽기가 아직 돌고 있으면 그것이 다 돌아온 뒤에 판정한다. 다 봤으면 마지막 메시지를 아래 모양의 json 블록으로 끝낸다. 보지 않은 줄은 넣지 않는다.\n${VERDICT_SHAPE}`,
+        ...(drift ? { systemMessage: 'sz: 판정자 트랜스크립트에서 assistant 행을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.' } : {}),
+      });
+      warnMissed(await runBoundedNotify(root));
       return;
     }
-    // A judge that stops while readers it started are still out has nothing to say yet, and one pushed to answer
-    // then answers from what it has. It is told it may wait.
-    return reply({
-      decision: 'block',
-      reason: `sz: 판정을 읽지 못했다. 맡긴 읽기가 아직 돌고 있으면 그것이 다 돌아온 뒤에 판정한다. 다 봤으면 마지막 메시지를 아래 모양의 json 블록으로 끝낸다. 보지 않은 줄은 넣지 않는다.\n${VERDICT_SHAPE}`,
-      ...(drift ? { systemMessage: 'sz: 판정자 트랜스크립트에서 assistant 행을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.' } : {}),
-    });
+    const missed = await runBoundedNotify(root);
+    const messages = [
+      ...(drift ? ['sz: 판정자 기록에서 판정을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.'] : []),
+      ...missed.map(formatNotifyMiss).filter(Boolean),
+    ];
+    if (messages.length > 0) reply({ systemMessage: messages.join('\n') });
+    return;
   }
   const agent = call.agent_id ?? null;
   // Written beside every verdict of this look, and nothing in it changes one.
@@ -94,9 +130,17 @@ async function subagentStop(call) {
     allowEmptyFail: Boolean(call.stop_hook_active),
     includeAgent: true,
   });
-  if (newlyCapped.length > 0) await notifyCapped(root, look(root), newlyCapped, process.env);
-  if (wrong.length > 0 && !call.stop_hook_active) return reply({ decision: 'block', reason: `sz: ${wrong.join('\n')}` });
-  if (drift) reply({ systemMessage: 'sz: 판정은 기록했지만 트랜스크립트에서 열람·위임 기록을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.' });
+  if (wrong.length > 0 && !call.stop_hook_active) {
+    reply({ decision: 'block', reason: `sz: ${wrong.join('\n')}` });
+    warnMissed(await runBoundedNotify(root, newlyCapped));
+    return;
+  }
+  const missed = await runBoundedNotify(root, newlyCapped);
+  const messages = [
+    ...(drift ? ['sz: 판정은 기록했지만 트랜스크립트에서 열람·위임 기록을 읽지 못했다 — 하네스 기록 모양이 바뀌었을 수 있다.'] : []),
+    ...missed.map(formatNotifyMiss).filter(Boolean),
+  ];
+  if (messages.length > 0) reply({ systemMessage: messages.join('\n') });
 }
 
 /**

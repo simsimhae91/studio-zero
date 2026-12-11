@@ -126,8 +126,10 @@ async function mockNtfy() {
           res.writeHead(statusCode, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: statusCode >= 200 && statusCode < 300 }));
         };
-        if (postDelayMs > 0) setTimeout(respond, postDelayMs);
-        else respond();
+        if (postDelayMs > 0) {
+          const timer = setTimeout(respond, postDelayMs);
+          res.once('close', () => clearTimeout(timer));
+        } else respond();
       });
       return;
     }
@@ -402,7 +404,7 @@ test('3. 500 error, connection refused, and Keychain denial fail-open without fa
   }
 });
 
-test('4. SubagentStop awaits ntfy POST before exiting and keeps reply JSON intact on stdout', async () => {
+test('4. SubagentStop runs bounded ntfy POST and emits a single intact systemMessage JSON on stdout', async () => {
   const ntfy = await mockNtfy();
   ntfy.setPostDelay(150);
   const p = setup(ntfy.url);
@@ -825,6 +827,85 @@ test('15. sz wait streaming auto-reconnects after early EOF and applies reply fr
     assert.ok(ntfy.gets.length >= 2, `expected reconnect GET >= 2, got ${ntfy.gets.length}`);
     assert.equal(p.line('make.m1').state, 'pass');
     assert.equal(p.ledger().findLast((r) => r.type === 'said').text, '[make.m1] yes — 재연결 후 승인');
+  } finally {
+    await ntfy.close();
+    p.done();
+  }
+});
+
+test('16. SubagentStop flushes block reply under 1s before 2.5s notify deadline on 3s slow server, writes no notified, and retries next entry', async () => {
+  const ntfy = await mockNtfy();
+  const p = setup(ntfy.url);
+  try {
+    for (let i = 1; i <= 4; i += 1) await p.failHook('make.m1', i);
+    p.write('out/a.txt', 'v-make.m1-5-slow');
+    const at = p.line('make.m1').hash;
+    // Verdict both caps make.m1 (valid 5th fail) AND includes an unknown line so wrong.length > 0 -> decision: 'block'.
+    const verdict = {
+      sz: 'verdict',
+      lines: [
+        { id: 'make.m1', at, result: 'fail', why: '결함 5', findings: [{ weight: 'blocks', where: 'out/a.txt:5', what: '문제 5' }] },
+        { id: 'no.such.line', at: '0000', result: 'pass', why: '없는 줄', findings: [] },
+      ],
+    };
+    ntfy.setPostDelay(3_000);
+
+    const startedAt = Date.now();
+    let firstChunkAt = null;
+    const call = {
+      session_id: 'notify-session',
+      transcript_path: join(p.root, 'none.jsonl'),
+      cwd: p.project,
+      hook_event_name: 'SubagentStop',
+      agent_id: 'a-slow-5',
+      agent_type: 'sz:judge',
+      stop_hook_active: false,
+      last_assistant_message: `\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\``,
+    };
+    const res = await new Promise((done) => {
+      const child = spawn(process.execPath, [HOOK], {
+        cwd: p.project,
+        env: {
+          ...process.env,
+          SZ_HEARD_DIR: join(p.root, 'heard'),
+          SZ_RUN_DIR: join(p.root, 'running'),
+          CLAUDE_CODE_SESSION_ID: 'notify-session',
+          SZ_KEYS_SECURITY: p.sec.path,
+        },
+      });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (c) => {
+        if (firstChunkAt === null) firstChunkAt = Date.now();
+        out += c;
+      });
+      child.stderr.on('data', (c) => (err += c));
+      child.once('close', (code) => done({ code, out, err, elapsed: Date.now() - startedAt }));
+      child.stdin.end(JSON.stringify(call));
+    });
+
+    assert.equal(res.code, 0);
+    assert.ok(firstChunkAt !== null, 'stdout JSON emitted');
+    assert.ok(firstChunkAt - startedAt < 1_000, `block reply must flush before 1s, took ${firstChunkAt - startedAt}ms`);
+    assert.ok(res.elapsed >= 2_000 && res.elapsed < 3_500, `process should exit near 2.5s deadline, took ${res.elapsed}ms`);
+    // Single valid JSON on stdout (no second JSON appended after notify miss).
+    const parsed = JSON.parse(res.out);
+    assert.equal(parsed.decision, 'block');
+    assert.match(res.err, /sz notify:/, 'notify miss warning goes to stderr when block already flushed');
+    assert.equal(p.ledger().filter((r) => r.type === 'notified').length, 0, 'aborted alert must not write notified');
+
+    // Reset delay and confirm next entry retries and succeeds cleanly.
+    ntfy.setPostDelay(0);
+    const postsBefore = ntfy.posts.length;
+    const nextRes = await p.hookAsync('SubagentStop', {
+      agent_id: 'a-retry',
+      agent_type: 'sz:judge',
+      stop_hook_active: true,
+      last_assistant_message: 'ok',
+    });
+    assert.equal(nextRes.code, 0);
+    assert.equal(ntfy.posts.length, postsBefore + 1);
+    assert.equal(p.ledger().filter((r) => r.type === 'notified').length, 1);
   } finally {
     await ntfy.close();
     p.done();
