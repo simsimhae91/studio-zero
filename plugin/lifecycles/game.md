@@ -66,4 +66,4 @@ done:
 - judge: 화면이 주인이 승인한 시안과 같은 모습이다
 - judge: 명세에 수치 목표가 있으면 잰 값이 목표 옆에 있고, 벗어난 곳이 적혀 있다
 - judge: 플레이 화면을 흑백으로 바꿔도 조작하는 캐릭터, 적, 위험한 것, 체력처럼 읽어야 하는 표시가 밝기만으로 서로와 바닥에서 갈린다
-refs: refs/owner.md, refs/game-facts.md
+refs: refs/owner.md, refs/game-facts.md, refs/tools.md
