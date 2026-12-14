@@ -41,3 +41,12 @@
 - 칸마다 가장 많은 색을 고르는 것은 12-03 의 기록과 같았다.
 - 측정하는 쪽: 반투명 픽셀, 외톨이 픽셀 비율, 프레임 사이 발 기준선, 움직이는 곳 밖에서 바뀐 픽셀(지터)을 세면 고칠 곳이 나왔다(기준선이 움직이는 시트, 지터가 많은 시트). 외톨이 비율은 점수가 아니다: codex 리뷰가 더 낫다고 본 그림이 그렇지 않은 그림보다 높게 나왔다. 볼 곳을 짚는 데 쓴다.
 - 흑백 스크린샷: 색으로는 갈리던 아군·적 체력바와 바닥 위의 붉은 적이 흑백에서 같은 회색이 되는 것이 보였다. 돈이 들지 않는 확인이다.
+
+## 2D 노멀맵과 광원 (Godot 4.6.2 `gl_compatibility`, 2026-12-14, `~/.studio-zero/specimens/2026-12-14/normal-map-light/`)
+
+- 적용 경로: `CanvasTexture`에 `diffuse_texture`와 OpenGL 좌표(초록=위) `normal_texture`를 묶고 `PointLight2D`(방사형 `GradientTexture2D` 감쇠, `height > 0`, `light_mask`와 `range_item_cull_mask` 일치)로 비추거나, 커스텀 `canvas_item` 셰이더에서 `texture(NORMAL_TEXTURE, UV)`를 직접 읽는다.
+- 먹히지 않는 조건(실측 0.0% 변화): `normal_texture`만 넣고 광원·셰이더가 없을 때, `light_mask`와 `range_item_cull_mask`가 어긋날 때, `CanvasItemMaterial.LIGHT_MODE_UNSHADED`가 켜져 있을 때. `PointLight2D.height`가 0이면 평면 중앙 밝기가 크게 떨어지고 가장자리만 비춘다(실측 중앙 밝기 0.2288→0.1508). `PointLight2D`는 `flip_h`·`scale.x = -1`에서 노멀 X를 자동 반전하지만, `fragment()`에서 `NORMAL_TEXTURE`를 직접 읽으면 `flip_h` 시 좌우 광원이 뒤집힌다.
+- 생성 비용(이 Mac, 5회 중앙값): Laigter CLI(`--no-gui`) 도트 시트 1장 56.2ms(54.6~126.6ms)·10장 481.6ms(448.0~671.0ms), 밝기 기울기 스크립트(`sharp`) 채색 소품 82.0ms·배경 패널 234.0ms.
+- 파일 크기와 압축: 노멀맵은 손실 압축 시 벡터가 뭉개져 무손실로 둔다. 실측 31쌍 무손실 WebP 노멀맵은 손실 WebP 원화의 4.12배(중앙 3.14배), 419쌍 Laigter PNG는 도트 PNG 원화의 1.71배(중앙 1.49배).
+- 실행 비용(Apple M4, 960×540, 스프라이트 64개·`PointLight2D` 16개, VSync 끔, 교대 5라운드×60프레임): 원화만 0.688ms(0.602~0.736ms) → 광원만 1.225ms(1.207~1.301ms) → 노멀+광원 1.486ms(1.440~1.507ms). 비용의 주된 몫은 광원 패스(+0.537ms)이고 노멀맵 추가분은 +0.261ms다.
+- 확인 못 함: 저사양·모바일 GPU, Windows/Linux 드라이버, `forward_plus` 렌더러, `DirectionalLight2D`, `LightOccluder2D` 그림자, 실제 게임 전체 장면에서의 장시간 프레임 드롭.

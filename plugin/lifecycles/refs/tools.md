@@ -21,6 +21,7 @@
 | Godot 4.6.2 | 게임 엔진 | `~/.local/bin/godot` | 돌려 봄 2026-12-06 (rigged 에서 실행·빌드) |
 | Unity 6000.3.29f1 | 게임 엔진 | Unity Hub, 세션의 unity 스킬 | 설치됨 2026-12-03. 2026-11-24 에 1인칭 3D 4인 협동을 이 Mac 에서 만들어 본 기록이 있다 (`refs/game-facts.md`) |
 | Aseprite 1.3.18.6 | 도트 그림과 스프라이트 | 세션의 aseprite 연결, 또는 `/Applications/Aseprite.app/Contents/MacOS/aseprite -b …` | 연결 확인 2026-12-03: Claude Code 와 Codex 양쪽 (`~/.local/share/aseprite-mcp`) |
+| Laigter | 2D 도트·스프라이트 노멀맵을 헤드리스로 생성한다 | `~/.local/bin/laigter --no-gui -d <입력폴더> -n -l <출력폴더> --flatten` (`/Volumes/DEV-SSD/Tools/laigter.app/Contents/MacOS/laigter`) | 돌려 봄 2026-12-14 (1장 56.2ms·10장 481.6ms, 명령 샌드박스 밖, 외장 SSD 연결 필요). 사실은 `refs/game-facts.md` |
 | sz-keys | 키체인의 주인 키를 이름으로 명령에 넘긴다. 값은 출력에서 가려진다 | `sz-keys list`, `need <id>…`, `run <NAME>=<id>… -- <명령>…`. 넣기(`set`)는 주인만 | 돌려 봄 2026-12-03. 명령 샌드박스 밖 |
 | sz wait | 5회 실패(`capped`) 알림이 나간 막는 `judge` 줄의 `ntfy` 답장(`<nonce> yes\|no`)을 받아 장부에 반영한다 | `sz wait [<id>…] [--timeout <초>] [--once]` | 돌려 봄 2026-12-10(실제 `https://ntfy.sh` 발송·모바일 1탭 회신·`sz wait --once` 반영 확인). 터미널·명령 샌드박스 밖. 키체인 `notify/ntfy/reply-topic` 필요 |
 | sz-login | 카카오·Google 로그인 중계와 백엔드 등록 | `sz-login address`, `register --api <주소> [--dir <폴더>]`, `relay start\|stop\|status` | 중계 켜고 끄기 돌려 봄 2026-12-03. 사람 로그인은 새 도구로 안 해 봄. 사실은 `refs/login.md` |
