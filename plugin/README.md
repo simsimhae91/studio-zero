@@ -83,7 +83,7 @@ sz 는 이름을 불러야 시작한다("sz 로", `/sz:run`). 요청이 관련 �
 
 ## Codex 에서
 
-엔진은 Claude Code 의 훅에 기대므로 작업 세션은 Claude Code 에서 쓴다. 기본 판정자는 `sz judge [<id>…]` (ChatGPT 구독 Codex, `--ignore-user-config`, `gpt-6.2-sol` · 기본 `medium`, `done:` 권장 줄 자동 `low`, `asked`·`capped` 재판정은 자동 `high`)를 APFS 임시 사본에서 실행하며, Codex 를 못 쓸 때만 `sz:judge`(Claude)로 본다(`lifecycles/refs/owner.md`, 2026-12-08).
+작업 세션은 Claude Code 또는 Codex(`codex -p sz`, 2026-12-16 0.177.4 실측: `SessionStart`·`UserPromptSubmit`·`PreToolUse`·`Stop` 동작, `sz:judge`·`sz heard` 제외)에서 쓴다. 기본 판정자는 `sz judge [<id>…]` (ChatGPT 구독 Codex, `--ignore-user-config`, `gpt-6.2-sol` · 기본 `medium`, `done:` 권장 줄 자동 `low`, `asked`·`capped` 재판정은 자동 `high`)를 APFS 임시 사본에서 실행하며, Codex 를 못 쓸 때만 `sz:judge`(Claude)로 본다(`lifecycles/refs/owner.md`, 2026-12-08).
 
 ## 이전 하네스
 
