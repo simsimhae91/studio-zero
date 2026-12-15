@@ -39,8 +39,8 @@ test('each file a session reads stays within its share, and all of them within t
   ];
   for (const [path, most] of each) assert.ok(lines(path) <= most, `${path.slice(REPO.length + 1)}: ${lines(path)} lines, at most ${most}`);
   const all = each.reduce((sum, [path]) => sum + lines(path), 0);
-  // Raised from 1050 to 1100 for adding `code.md` (1030 baseline + 70-line shelf cap; per-file 70 and single-session 300 stay unchanged).
-  assert.ok(all <= 1100, `all a session can read: ${all} lines, at most 1100`);
+  // Raised 1050 -> 1100 for `code.md`, then 1100 -> 1150 for `look.md` (+30 lines + 1 SKILL line = 1120, keeping 30-line headroom; per-file 70 and single-session 300 stay unchanged).
+  assert.ok(all <= 1150, `all a session can read: ${all} lines, at most 1150`);
 });
 
 test('one session on one lifecycle reads at most 300 lines', () => {

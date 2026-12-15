@@ -14,12 +14,13 @@ Where the owner named no lifecycle, choose by what they asked for and say which 
 | What the owner asked for | Lifecycle |
 |---|---|
 | Fix what exists, reshape its structure, or measure how well it does now | `improve` |
+| Tune the visual look, lighting, tone, or atmosphere of what exists against a reference | `look` |
 | Judge whether something is worth making | `worth` |
 | Put a version that exists where people reach it | `release` |
 | Make general software that is not for sale | `code` |
 | Make something new to sell | the one of `product`, `game`, `novel`, `world`, `concept-art`, `promo-video`, `marketing`, `document` whose first line fits |
 
-Choose `product`, `game`, or another selling lifecycle for something new to sell, and `code` for general software not for sale. `improve`, `worth` and `release` start only when the owner asks for that kind of work. A request that holds two of these starts with the one that finishes first; say the other in your report as the next piece of work.
+Choose `product`, `game`, or another selling lifecycle for something new to sell, and `code` for general software not for sale. `improve`, `look`, `worth` and `release` start only when the owner asks for that kind of work. A request that holds two of these starts with the one that finishes first; say the other in your report as the next piece of work.
 
 If the work involves writing or changing code or scripts, whichever lifecycle you picked (a web page's markup and styles are code), read `refs/code.md` beside the lifecycles before changing files.
 
