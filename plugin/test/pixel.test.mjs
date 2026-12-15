@@ -153,6 +153,115 @@ test('snap finds pitch 3 in a 3x nearest-upscaled sprite and gives back the spri
   assert.equal(pixel('snap', src, src).status, 1, 'refuses to write over its input');
 });
 
+/** Every pixel s×s. */
+const upscale = (rows, s) => rows.flatMap((r) => Array(s).fill(r.flatMap((c) => Array(s).fill(c))));
+
+test('snap keeps the first row and column of a sprite drawn to its edges', () => {
+  // 16x16, no margin; neighbours differ by 37 in red or 53 in green, so every block boundary is an edge.
+  const sprite = Array.from({ length: 16 }, (_, y) => Array.from({ length: 16 }, (_, x) => [(x * 37) % 256, (y * 53) % 256, ((x + y) * 29) % 256, 255]));
+  for (const s of [2, 3, 4]) {
+    const big = picture(upscale(sprite, s));
+    const { picture: got, found } = snapImage(big);
+    assert.deepEqual(found.pitch, [s, s], `pitch at ${s}x`);
+    assert.deepEqual(found.native, [16, 16], `size at ${s}x`);
+    assert.deepEqual(got, picture(sprite), `pixels at ${s}x`);
+
+    const src = join(dir, `edge-to-edge-${s}x.png`);
+    const out = join(dir, `edge-to-edge-${s}x-snapped.png`);
+    writeFileSync(src, encodePng(big));
+    const ran = pixel('snap', src, out, '--json');
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.deepEqual(JSON.parse(ran.stdout).native, [16, 16]);
+    assert.deepEqual(readPng(out), picture(sprite));
+  }
+});
+
+test('snap keeps a transparent background transparent', () => {
+  // 12x12 with no key colour: a ring of empty pixels, holes inside, empty pixels holding a colour of their own (white).
+  const _ = [255, 255, 255, 0];
+  const colours = [[22, 15, 26], [227, 131, 126], [150, 130, 190], [248, 241, 241]];
+  const sprite = Array.from({ length: 12 }, (_r, y) =>
+    Array.from({ length: 12 }, (_c, x) => {
+      const inside = x >= 2 && x <= 9 && y >= 1 && y <= 10;
+      const hole = (x === 5 && y === 5) || (x === 6 && y === 6) || (x === 2 && y === 1) || (x === 9 && y === 10);
+      return inside && !hole ? [...colours[(x * 3 + y * 5) % 4], 255] : _;
+    }),
+  );
+  const src = join(dir, 'transparent-4x.png');
+  writeFileSync(src, encodePng(picture(upscale(sprite, 4))));
+  const { picture: got, found } = snapImage(readPng(src));
+  // What is drawn: x 2–9, y 1–10. Empty pixels come out as 0,0,0,0 whatever colour they held.
+  const want = picture(sprite.slice(1, 11).map((r) => r.slice(2, 10).map((c) => (c[3] ? c : [0, 0, 0, 0]))));
+  assert.deepEqual(found.native, [8, 10]);
+  assert.deepEqual(got, want);
+  const drawn = (p) => Array.from({ length: p.width * p.height }, (_x, i) => p.data[i * 4 + 3]).filter(Boolean).length;
+  assert.equal(drawn(got), 76);
+  assert.equal(found.colours_before, 4, 'the colour behind empty pixels is not counted');
+
+  const out = join(dir, 'transparent-4x-snapped.png');
+  const ran = pixel('snap', src, out, '--json');
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(readPng(out), want);
+
+  // Black on an empty background that holds black: no colour changes anywhere, only where drawn meets empty.
+  const checker = Array.from({ length: 8 }, (_r, y) => Array.from({ length: 8 }, (_c, x) => ((x + y) % 2 ? [0, 0, 0, 255] : [0, 0, 0, 0])));
+  const dark = snapImage(picture(upscale(checker, 4)));
+  assert.deepEqual(dark.found.pitch, [4, 4]);
+  assert.deepEqual(dark.picture, picture(checker));
+});
+
+test('snap joins an end cell that only repeats its neighbour, and keeps equal columns of an exact upscale', () => {
+  const sprite = Array.from({ length: 16 }, (_, y) => Array.from({ length: 16 }, (_c, x) => [(x * 37) % 256, (y * 53) % 256, ((x + y) * 29) % 256, 255]));
+  // At 3x with the first block 1 or 2 px wider and the last 2 px wider: the phase stays below the pitch, so a grid
+  // line falls inside the first block.
+  for (const extra of [1, 2]) {
+    const span = (n) => [...Array(n === 0 ? 3 + extra : n === 15 ? 5 : 3).fill(n)];
+    const at = Array.from({ length: 16 }, (_, n) => span(n)).flat();
+    const big = picture(at.map((ny) => at.map((nx) => sprite[ny][nx])));
+    const { picture: got, found } = snapImage(big);
+    assert.deepEqual(found.native, [16, 16], `first block ${3 + extra} px`);
+    assert.deepEqual(got, picture(sprite));
+  }
+  // Exactly 3x, the first two columns and the last two rows the same colours: the end cells are whole and stay.
+  const flat = sprite.map((_r, y) => sprite[y === 15 ? 14 : y].map((_c, x, r) => r[x === 1 ? 0 : x]));
+  const same = snapImage(picture(upscale(flat, 3)));
+  assert.deepEqual(same.found.native, [16, 16]);
+  assert.deepEqual(same.picture, picture(flat));
+});
+
+test('snap: a cell is drawn when at least half of it is, in the colour of its drawn pixels', () => {
+  // 8x8 of distinct colours at 4x, then six blocks spoiled.
+  const sprite = Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_c, x) => [(x * 37) % 256, (y * 53) % 256, 90, 255]));
+  const big = upscale(sprite, 4).map((r) => r.map((c) => [...c]));
+  const red = [200, 30, 30, 255];
+  const white = [255, 255, 255, 0];
+  // Block (2,2): left half empty (white behind), right half red. Half drawn: drawn, red, not white.
+  for (let y = 8; y < 12; y++) for (let x = 8; x < 12; x++) big[y][x] = x < 10 ? white : red;
+  // Block (5,2): three quarters empty. Empty.
+  for (let y = 8; y < 12; y++) for (let x = 20; x < 24; x++) big[y][x] = y < 11 ? white : red;
+  // Block (4,5): seven faint green pixels (alpha 127), five red, four blue. Red: faint pixels have no say.
+  const blue = [30, 30, 200, 255];
+  for (let y = 20; y < 24; y++) for (let x = 16; x < 20; x++) {
+    const n = (y - 20) * 4 + (x - 16);
+    big[y][x] = n < 7 ? [0, 255, 0, 127] : n < 12 ? red : blue;
+  }
+  // Block (1,4) all at alpha 128: drawn. Block (5,4) all at alpha 127: empty.
+  for (let y = 16; y < 20; y++) for (let x = 4; x < 8; x++) big[y][x] = [10, 120, 220, 128];
+  for (let y = 16; y < 20; y++) for (let x = 20; x < 24; x++) big[y][x] = [10, 120, 220, 127];
+  // Block (6,6): opaque key colour. Empty, and empty is 0,0,0,0 here too.
+  for (let y = 24; y < 28; y++) for (let x = 24; x < 28; x++) big[y][x] = [255, 0, 255, 255];
+  const { picture: got, found } = snapImage(picture(big));
+  assert.deepEqual(found.native, [8, 8]);
+  const at = (x, y) => [...got.data.subarray((y * 8 + x) * 4, (y * 8 + x) * 4 + 4)];
+  assert.deepEqual(at(2, 2), red);
+  assert.deepEqual(at(5, 2), [0, 0, 0, 0]);
+  assert.deepEqual(at(4, 5), red);
+  assert.deepEqual(at(1, 4), [10, 120, 220, 255]);
+  assert.deepEqual(at(5, 4), [0, 0, 0, 0]);
+  assert.deepEqual(at(6, 6), [0, 0, 0, 0]);
+  assert.deepEqual(at(3, 3), sprite[3][3]);
+});
+
 test('audit counts half-transparent and lone pixels', () => {
   const R = [255, 0, 0, 255];
   const B = [0, 0, 255, 255];

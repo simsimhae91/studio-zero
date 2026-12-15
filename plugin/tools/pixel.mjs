@@ -2,7 +2,12 @@
 // colours, half-transparent and lone pixels, frames, feet and centre drift, flicker outside the moving part); `snap`
 // recovers the native pixel grid of a generated "pixel art" picture and writes it at that size.
 // Ported from the 2026-12-14 Python prototypes (pixel-audit.py, pixel-snap.py) under the same definitions, so figures
-// measured before stay comparable; one change: snap's cells start one pixel later than the prototype's (cellsAlong).
+// measured before stay comparable. Changes to snap since: cells start one pixel later than the prototype's, and the
+// part before the first grid line is a cell too, an end cell that only repeats its neighbour joined to it
+// (cellsAlong); a cell mostly transparent in the input stays transparent and takes its colour from its drawn pixels
+// only, and colours_before leaves out fully transparent pixels, as audit's colours does (snapImage); a border between
+// a drawn and an empty pixel is an edge, two empty pixels are none (edges). bestPitch is the prototype's: on an opaque
+// picture pitch, grid_fit and phase come out as before.
 // No thresholds: it reports figures, a person or a judge decides what they mean.
 // Dependency-free: PNG is read and written with node:zlib. Exit: 0 ok, 1 bad input, 3 could not look (a PNG kind
 // this tool does not read).
@@ -395,7 +400,11 @@ export function auditTargets(paths) {
 // ---------------------------------------------------------------------------------------------------------------
 // snap
 
-/** Colour edges (any channel jumps by more than 24) at each boundary between columns (axis 'x') or rows ('y'). */
+/**
+ * Edges at each boundary between columns (axis 'x') or rows ('y'): one pixel drawn (alpha 128 or more) and the other
+ * not, or both drawn and a colour channel jumping by more than 24. Two empty pixels make no edge, whatever colour they
+ * hold. (The prototype compared colour only; on an opaque picture the two are the same.)
+ */
 function edges({ width: W, height: H, data }, axis) {
   const across = axis === 'x';
   const e = new Array(across ? W - 1 : H - 1).fill(0);
@@ -403,7 +412,9 @@ function edges({ width: W, height: H, data }, axis) {
     for (let x = 0; x < (across ? W - 1 : W); x++) {
       const a = (y * W + x) * 4;
       const b = across ? a + 4 : a + W * 4;
-      if (Math.abs(data[a] - data[b]) > 24 || Math.abs(data[a + 1] - data[b + 1]) > 24 || Math.abs(data[a + 2] - data[b + 2]) > 24) e[across ? x : y]++;
+      const drawn = data[a + 3] >= 128;
+      if (drawn !== data[b + 3] >= 128) e[across ? x : y]++;
+      else if (drawn && (Math.abs(data[a] - data[b]) > 24 || Math.abs(data[a + 1] - data[b + 1]) > 24 || Math.abs(data[a + 2] - data[b + 2]) > 24)) e[across ? x : y]++;
     }
   }
   return e;
@@ -434,18 +445,28 @@ export function bestPitch(e, lo = 2, hi = 40) {
 }
 
 /**
- * Cells between the grid lines bestPitch scored: [start, end) pixel ranges. Edge e[x] lies between pixels x and x+1,
- * so a line at round(phase + k·pitch) starts its cell one pixel later. (The prototype started cells at the edge index
- * itself, one pixel early on both axes: at pitch 9 most of a cell still fell in the right block, at pitch 3 only 4 of
- * 9 pixels did. Pitch, grid_fit and phase are unchanged by this.)
+ * The picture cut at the grid lines bestPitch scored: [start, end) pixel ranges from 0 to size, the part before the
+ * first line and the part after the last one included. Edge e[x] lies between pixels x and x+1, so a line at
+ * round(phase + k·pitch) ends one cell and starts the next one pixel later. (The prototype started cells at the edge
+ * index itself, one pixel early on both axes: at pitch 9 most of a cell still fell in the right block, at pitch 3
+ * only 4 of 9 pixels did. Pitch, grid_fit and phase are unchanged by this.)
+ * A cell at either end narrower than the pitch, whose line has no edge on it or a pixel to either side, is joined to
+ * its neighbour: the phase is below one pitch, so when the first or last block is wider than the pitch a line falls
+ * inside it and would cut it into two cells of the same colours.
  */
-function cellsAlong(phase, pitch, size) {
+function cellsAlong(phase, pitch, size, e) {
   const cells = [];
-  for (let k = 0; ; k++) {
-    const start = roundEven(phase + k * pitch) + 1;
-    if (start >= size) return cells;
-    cells.push([start, Math.min(size, roundEven(phase + (k + 1) * pitch) + 1)]);
+  let start = 0;
+  for (let k = 0; start < size; k++) {
+    const end = Math.min(size, roundEven(phase + k * pitch) + 1);
+    if (end <= start) continue;
+    cells.push([start, end]);
+    start = end;
   }
+  const inside = ([s, t], line) => t - s < pitch && !e.slice(Math.max(0, line - 1), line + 2).some(Boolean);
+  if (cells.length > 1 && inside(cells[0], cells[0][1] - 1)) cells.splice(0, 2, [0, cells[1][1]]);
+  if (cells.length > 1 && inside(cells.at(-1), cells.at(-1)[0] - 1)) cells.splice(-2, 2, [cells.at(-2)[0], size]);
+  return cells;
 }
 
 const parseHex = (hex, what) => {
@@ -455,18 +476,22 @@ const parseHex = (hex, what) => {
 };
 
 /**
- * The native picture behind a generated "pixel art" image: grid from bestPitch on both axes (one pitch, their mean),
- * the most common colour of each cell (first seen wins a tie), cells within 90 (sum of |ΔR|+|ΔG|+|ΔB|) of the key colour
- * made transparent, optionally each drawn cell moved to the nearest palette colour, then trimmed to what is drawn.
+ * The native picture behind a generated "pixel art" image: grid from bestPitch on both axes (one pitch, their mean).
+ * A cell less than half of whose pixels are drawn (alpha 128 or more) is empty; any other takes the most common colour
+ * of its drawn pixels (first seen wins a tie), fully opaque, and is emptied too when that colour is within 90 (sum of
+ * |ΔR|+|ΔG|+|ΔB|) of the key colour. Empty cells are 0,0,0,0. Optionally each drawn cell is moved to the nearest
+ * palette colour; then the picture is trimmed to what is drawn.
  */
 export function snapImage(img, { key = 'FF00FF', palette = null } = {}) {
   const { width: W, height: H, data } = img;
   const kr = parseHex(key, '--key');
-  const [sx, px, phx] = bestPitch(edges(img, 'x'));
-  const [sy, py, phy] = bestPitch(edges(img, 'y'));
+  const ex = edges(img, 'x');
+  const ey = edges(img, 'y');
+  const [sx, px, phx] = bestPitch(ex);
+  const [sy, py, phy] = bestPitch(ey);
   const p = (px + py) / 2;
-  const xs = cellsAlong(phx, p, W);
-  const ys = cellsAlong(phy, p, H);
+  const xs = cellsAlong(phx, p, W, ex);
+  const ys = cellsAlong(phy, p, H, ey);
   const gw = xs.length;
   const gh = ys.length;
   const out = new Uint8Array(gw * gh * 4);
@@ -475,20 +500,23 @@ export function snapImage(img, { key = 'FF00FF', palette = null } = {}) {
     for (let i = 0; i < gw; i++) {
       const [x0, x1] = xs[i];
       const counts = new Map();
-      let top = -1;
-      let most = 0;
+      let drawn = 0;
       for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
           const k = (y * W + x) * 4;
+          if (data[k + 3] < 128) continue;
           const c = data[k] * 0x10000 + data[k + 1] * 0x100 + data[k + 2];
           counts.set(c, (counts.get(c) ?? 0) + 1);
+          drawn++;
         }
       }
+      if (drawn * 2 < (y1 - y0) * (x1 - x0)) continue;
+      let top = -1;
+      let most = 0;
       for (const [c, n] of counts) if (n > most) [top, most] = [c, n];
-      if (top < 0) continue;
       const rgb = [top >> 16, (top >> 8) & 255, top & 255];
       const keyed = Math.abs(rgb[0] - kr[0]) + Math.abs(rgb[1] - kr[1]) + Math.abs(rgb[2] - kr[2]) < 90;
-      out.set([...rgb, keyed ? 0 : 255], (j * gw + i) * 4);
+      if (!keyed) out.set([...rgb, 255], (j * gw + i) * 4);
     }
   }
   let off = null;
@@ -530,7 +558,7 @@ export function snapImage(img, { key = 'FF00FF', palette = null } = {}) {
     picture = { width: tw, height: th, data: t };
   }
   const before = new Set();
-  for (let i = 0; i < W * H; i++) before.add(data[i * 4] * 0x10000 + data[i * 4 + 1] * 0x100 + data[i * 4 + 2]);
+  for (let i = 0; i < W * H; i++) if (data[i * 4 + 3] > 0) before.add(data[i * 4] * 0x10000 + data[i * 4 + 1] * 0x100 + data[i * 4 + 2]);
   return {
     picture,
     found: {
@@ -554,9 +582,10 @@ const USAGE = `사용법:
       --frames 는 시트의 프레임 수, --cell 은 한 칸의 너비. 둘 다 없으면 그림 하나를 한 프레임으로 본다.
       폴더를 주면 그 아래 PNG 전부(노멀 맵 *.n.png 제외)를 같은 --frames/--cell 로 잰다.
   sz-pixel snap <입력.png> <출력.png> [--key RRGGBB] [--palette "#hex …"] [--json]
-      생성한 '도트풍' 그림에서 원래 픽셀 격자를 찾아 그 크기로 다시 쓴다: 색 경계와 가장 잘 맞는 간격·위상,
-      칸마다 가장 많은 색(평균 아님), --key 색(기본 FF00FF)에 가까운 칸은 투명, --palette 를 주면 칸마다 가장 가까운
-      팔레트 색으로 바꾸고 팔레트에서 먼 칸의 비율을 알려 준다. 칠한 부분만 남게 잘라 낸다.
+      생성한 '도트풍' 그림에서 원래 픽셀 격자를 찾아 그 크기로 다시 쓴다: 색 경계(칠한 곳과 빈 곳 사이 포함)와
+      가장 잘 맞는 간격·위상, 칸마다 가장 많은 색(평균 아님), 원본에서 절반 넘게 비어 있는(알파 128 미만) 칸과
+      --key 색(기본 FF00FF)에 가까운 칸은 투명, --palette 를 주면 칸마다 가장 가까운 팔레트 색으로 바꾸고
+      팔레트에서 먼 칸의 비율을 알려 준다. 칠한 부분만 남게 잘라 낸다.
 
   기준값은 넣지 않았다: 수치만 알려 주고, 좋고 나쁨은 사람이나 판정자가 정한다.
   exit: 0 됨, 1 입력이 틀림, 3 볼 수 없음(이 도구가 읽지 못하는 PNG 형식).`;
