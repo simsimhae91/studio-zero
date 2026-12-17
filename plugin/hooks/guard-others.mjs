@@ -8,7 +8,8 @@
 
 import { readCommand, runs, START } from './shell.mjs';
 
-const command = await readCommand();
+// guard-live runs on the same call; this guard is the one that tells the owner when the call could not be read.
+const command = await readCommand({ tell: true });
 if (command === null) process.exit(0);
 
 // `sz judge` and `sz wait` may be exempted from the command sandbox. Allowing shell chaining,

@@ -6,20 +6,7 @@
 // the subscription is named. Outside one, or when the owner has set SZ_PAID_IMAGES=1, nothing is said. A call
 // this hook cannot read is let through: it never blocks on its own errors.
 // Exit 2 refuses the call and says why.
-import { statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-
-/** Whether this folder, or one above it, holds a .sz folder. */
-function inProject(from) {
-  for (let dir = resolve(from); ; dir = dirname(dir)) {
-    try {
-      if (statSync(join(dir, '.sz')).isDirectory()) return true;
-    } catch {
-      // Not here: look one folder up.
-    }
-    if (dirname(dir) === dir) return false;
-  }
-}
+import { inProject } from './shell.mjs';
 
 try {
   if (process.env.SZ_PAID_IMAGES === '1') process.exit(0);

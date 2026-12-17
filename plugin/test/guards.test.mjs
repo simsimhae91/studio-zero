@@ -1,9 +1,9 @@
-// The three guards, fed the PreToolUse input Claude Code hands a hook: { cwd, tool_name, tool_input }.
+// The three guards, fed the PreToolUse input Claude Code or Codex hands a hook: { cwd, tool_name, tool_input }.
 // Exit 2 refuses the call; exit 0 lets it through.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -13,9 +13,10 @@ const HOOKS = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks');
 
 function guard(name, input, env = {}) {
   const ran = spawnSync(process.execPath, [join(HOOKS, `${name}.mjs`)], { encoding: 'utf8', input: typeof input === 'string' ? input : JSON.stringify(input), env: { ...process.env, ...env } });
-  return { code: ran.status, said: ran.stderr };
+  return { code: ran.status, said: ran.stderr, out: ran.stdout };
 }
-const bash = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+const shell = (tool_name, tool_input, cwd) => ({ hook_event_name: 'PreToolUse', tool_name, tool_input, ...(cwd ? { cwd } : {}) });
+const bash = (command) => shell('Bash', { command });
 
 test("guard-others refuses what ends work this session did not start, and lets through what ends its own", () => {
   for (const command of ["pids=$(pgrep vite); kill $pids", "pgrep vite | while read p; do kill $p; done", "pgrep -f vite > f; xargs kill < f", 'pkill -f node', 'killall Simulator', 'lsof -ti tcp:8817 | xargs kill', 'kill -9 $(lsof -t -i:3000)', 'npx kill-port 3000', 'docker stop $(docker ps -q)', 'docker system prune -f', 'xcrun simctl shutdown all', 'sh -c "pkill vite"', 'kill $(pgrep -f "next dev")', 'pgrep -f vite | xargs kill', `ps aux | grep -v grep | grep "next dev" | awk '{print $2}' | xargs kill -9`, 'kill -9 $(ps -eo pid,command | grep "[n]ext dev" | awk "{print \\$1}")', 'kill `pidof node`']) {
@@ -65,6 +66,53 @@ test('a script handed to a shell is read as a command line of its own, whatever 
     "bash -lc 'git commit -m '\\''no more pkill -f node in dev'\\'''",
     `bash -c "git commit -m 'stop using pkill'"`,
   ]) assert.equal(guard('guard-others', bash(command)).code, 0, `a message is not a script: ${command}`);
+});
+
+test('the shell guards read a command given as a list of words or as cmd', () => {
+  for (const [name, call] of [
+    ['guard-others', shell('shell', { command: ['bash', '-lc', 'pkill -f node'] })],
+    ['guard-others', shell('shell', { command: ['pkill', '-f', 'node'] })],
+    ['guard-others', shell('shell', { command: ['bash', '-lc', "echo 'done'; pkill -f node"] })],
+    ['guard-others', shell('shell', { command: ['/bin/zsh', '-lc', 'pkill -f node'] })],
+    ['guard-others', shell('exec_command', { cmd: 'pkill -f node' })],
+    ['guard-others', shell('exec_command', { cmd: ['pkill', '-f', 'node'] })],
+    ['guard-live', shell('shell', { command: ['bash', '-lc', 'supabase db reset --linked'] })],
+    ['guard-live', shell('shell', { command: ['env', 'PGHOST=prod.db', 'psql', '-c', 'drop table x'] })],
+  ]) assert.equal(guard(name, call).code, 2, `${name} ${JSON.stringify(call.tool_input)}`);
+  // A word of a list is passed as it is: no shell expands it or runs what it says.
+  for (const [name, call] of [
+    ['guard-others', shell('shell', { command: ['node', 'server.js'] })],
+    ['guard-others', shell('shell', { command: ['git', 'commit', '-m', "it's not pkill -f node"] })],
+    ['guard-others', shell('shell', { command: ['echo', '$(pkill -f node)'] })],
+    ['guard-others', shell('shell', { command: ['echo', 'done; pkill -f node'] })],
+    ['guard-others', shell('shell', { command: ['bash', '-lc', "git commit -m 'stop using pkill -f node'"] })],
+    ['guard-live', shell('shell', { command: ['bash', '-lc', "echo 'never run supabase db reset --linked'"] })],
+    ['guard-live', shell('shell', { command: ['supabase', 'db', 'reset'] })],
+  ]) assert.equal(guard(name, call).code, 0, `${name} ${JSON.stringify(call.tool_input)}`);
+});
+
+test('the shell guards are wired to each name a harness gives its shell tool, and not to Codex exec', () => {
+  // Claude Code and Codex both read a matcher of letters, digits, _ and | as a list of exact names.
+  const { PreToolUse } = JSON.parse(readFileSync(join(HOOKS, 'hooks.json'), 'utf8')).hooks;
+  for (const { matcher } of PreToolUse.filter(({ hooks }) => hooks.some(({ command }) => /guard-(others|live)/.test(command)))) assert.match(matcher, /^[\w|]+$/);
+  const guards = (tool) => PreToolUse.filter(({ matcher }) => matcher.split('|').includes(tool)).flatMap(({ hooks }) => hooks.map(({ command }) => /hooks\/([\w-]+)\.mjs/.exec(command)[1]));
+  for (const tool of ['Bash', 'shell', 'exec_command']) assert.deepEqual(guards(tool), ['guard-others', 'guard-live'], tool);
+  assert.deepEqual(guards('exec'), [], 'Codex exec runs JavaScript, not a shell');
+});
+
+test('a shell call whose command cannot be read goes through, and inside a project the owner is told once', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-guard-')));
+  const call = shell('shell', { argv: ['pkill', '-f', 'node'] }, root);
+  assert.deepEqual(guard('guard-others', call), { code: 0, said: '', out: '' }, 'outside a project nothing is said');
+  mkdirSync(join(root, '.sz'));
+  mkdirSync(join(root, 'src'));
+  const told = guard('guard-others', { ...call, cwd: join(root, 'src') });
+  assert.equal(told.code, 0);
+  assert.match(JSON.parse(told.out).systemMessage, /^sz guard: .*안전 가드를 건너뛰었습니다/);
+  assert.deepEqual(guard('guard-live', call), { code: 0, said: '', out: '' }, 'guard-live runs on the same call and leaves the telling to guard-others');
+  assert.equal(guard('guard-others', shell('Bash', { command: '' }, root)).out, '', 'an empty command is nothing to judge');
+  for (const input of ['not json', 'null', '"pkill -f node"']) assert.deepEqual(guard('guard-others', input), { code: 0, said: '', out: '' }, input);
+  rmSync(root, { recursive: true, force: true });
 });
 
 test("guard-paid-image refuses the per-image API inside a project of the owner's, and names the subscription", () => {

@@ -1,16 +1,56 @@
-// What the two guards of shell commands share: reading the call, and telling what a shell would run from the text
-// it only carries.
+// What the guards share: whether a call is made inside a project of the owner's, reading the command of a shell
+// call, and telling what a shell would run from the text it only carries.
 
-/** The command of the Bash call on stdin, or null when there is none to judge. */
-export async function readCommand() {
+import { statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+/** Whether this folder, or one above it, holds a .sz folder. */
+export function inProject(from) {
+  for (let dir = resolve(from); ; dir = dirname(dir)) {
+    try {
+      if (statSync(join(dir, '.sz')).isDirectory()) return true;
+    } catch {
+      // Not here: look one folder up.
+    }
+    if (dirname(dir) === dir) return false;
+  }
+}
+
+/** A word written so that a shell reads it back as that one word: bare when it is plain, else in single quotes. */
+const quoted = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** A command given as a line, or as the words of a program and its arguments, as a line. */
+function asLine(command) {
+  if (typeof command === 'string') return command;
+  if (Array.isArray(command) && command.every((word) => typeof word === 'string')) return command.map(quoted).join(' ');
+  return null;
+}
+
+/**
+ * The command of the shell call on stdin as a line, or null when there is none to judge. Claude Code and Codex
+ * (0.177.4) give it as `tool_input.command`, a line; it is also read as a list of words, and from `cmd`. A call in no
+ * shape read here goes through like any input this cannot read, but then no guard has looked at it: inside a
+ * project of the owner's, the guard asked to `tell` says so.
+ */
+export async function readCommand({ tell = false } = {}) {
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
+  let call;
   try {
-    const command = JSON.parse(input)?.tool_input?.command;
-    return typeof command === 'string' && command.trim() !== '' ? command : null;
+    call = JSON.parse(input);
   } catch {
     return null;
   }
+  if (typeof call !== 'object' || call === null) return null;
+  const line = asLine(call.tool_input?.command) ?? asLine(call.tool_input?.cmd);
+  if (line === null) {
+    const cwd = call.cwd ?? process.cwd();
+    if (tell && typeof cwd === 'string' && inProject(cwd)) {
+      process.stdout.write(`${JSON.stringify({ systemMessage: 'sz guard: 셸 도구 입력 모양을 읽지 못해 안전 가드를 건너뛰었습니다.' })}\n`);
+    }
+    return null;
+  }
+  return line.trim() === '' ? null : line;
 }
 
 /** A shell fed a here-document: a shell by its name or by a path to it, as a word of its own. */
