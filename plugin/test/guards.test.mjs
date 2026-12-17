@@ -39,6 +39,34 @@ test('guard-live refuses what deletes or resets something hosted, and leaves thi
   }
 });
 
+test('a script handed to a shell is read as a command line of its own, whatever the shell and however it is quoted', () => {
+  for (const [name, command] of [
+    ['guard-others', "bash -c 'echo '\\''hi'\\''; pkill -f node'"],
+    ['guard-live', "bash -lc 'echo '\\''x'\\''; supabase db reset --linked'"],
+    ['guard-others', "/bin/bash -c 'pkill -f node'"],
+    ['guard-live', "/bin/sh -c 'supabase db reset --linked'"],
+    ['guard-others', "bash -o pipefail -c 'pkill -f node'"],
+    ['guard-others', "bash --norc -c 'pkill -f node'"],
+    ['guard-others', "bash -c p'kill -f node'"],
+    ['guard-others', "bash -c $'pkill -f node'"],
+    ['guard-others', 'bash -c $"pkill -f node"'],
+    ['guard-others', `bash -c${' '.repeat(300)}'pkill -f node'`],
+    ['guard-others', `bash ${'-e '.repeat(120)}--rcfile /dev/null -c -- 'pkill -f node'`],
+    ['guard-others', "echo `bash -c 'pkill -f node'`"],
+    ['guard-others', "/bin/zsh <<'EOF'\npkill -f node\nEOF"],
+    ['guard-others', "eval 'echo hi;' 'pkill -f node'"],
+    ['guard-live', "supabase db reset '--linked'"],
+    ['guard-live', `bash -c "supabase db reset '--linked'"`],
+    ['guard-others', Array.from({ length: 6 }).reduce((inner) => `bash -c '${inner.replaceAll("'", "'\\''")}'`, 'pkill -f node')],
+  ]) assert.equal(guard(name, bash(command)).code, 2, `${name} ${command}`);
+  for (const command of [
+    "cat > notes/sh-guard.md <<'EOF'\nnever pkill -f node\nEOF",
+    "git commit -m 'it'\\''s not with pkill'",
+    "bash -lc 'git commit -m '\\''no more pkill -f node in dev'\\'''",
+    `bash -c "git commit -m 'stop using pkill'"`,
+  ]) assert.equal(guard('guard-others', bash(command)).code, 0, `a message is not a script: ${command}`);
+});
+
 test("guard-paid-image refuses the per-image API inside a project of the owner's, and names the subscription", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'sz-guard-')));
   const call = (cwd) => ({ hook_event_name: 'PreToolUse', tool_name: 'mcp__openai-image__gpt_image_generate', tool_input: { prompt: 'a cat' }, cwd });
